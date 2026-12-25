@@ -30,17 +30,31 @@ class AttendanceApp {
         return this.t[key] || fallback || key;
     }
 
-    /**
-     * Display name for an employee object: Kurdish name when the UI is in Kurdish
-     * (RTL), English otherwise. Falls back to the other when the preferred one
-     * is empty, then to a plain dash.
-     */
+    /** Display a name in the current UI language, falling back to the other language. */
+    localizedName(englishName, kurdishName, fallback = '-') {
+        const english = englishName && String(englishName).trim() ? englishName : '';
+        const kurdish = kurdishName && String(kurdishName).trim() ? kurdishName : '';
+        const primary = this.t.isRTL ? kurdish : english;
+        const secondary = this.t.isRTL ? english : kurdish;
+        return primary || secondary || fallback || '-';
+    }
+
+    /** Display name for employee and attendance-shaped objects. */
     displayName(emp) {
         if (!emp) return '-';
-        const kurdish = this.t.isRTL;
-        const primary = kurdish ? emp.fullNameKurdish : emp.fullName;
-        const fallback = kurdish ? emp.fullName : emp.fullNameKurdish;
-        return primary || fallback || '-';
+        return this.localizedName(
+            emp.fullName || emp.employeeName || emp.name,
+            emp.fullNameKurdish || emp.employeeNameKurdish || emp.nameKurdish
+        );
+    }
+
+    /** Search both languages regardless of which one is currently displayed. */
+    employeeSearchText(emp) {
+        if (!emp) return '';
+        return [
+            emp.employeeId, emp.fullName, emp.fullNameKurdish,
+            emp.employeeName, emp.employeeNameKurdish, emp.name, emp.nameKurdish
+        ].filter(value => value && String(value).trim()).join(' ').toLocaleLowerCase();
     }
 
     init() {
@@ -57,10 +71,12 @@ class AttendanceApp {
             this.initAttendancePage();
         } else if (this.currentPage === '/employees') {
             this.initEmployeesPage();
+        } else if (this.currentPage === '/settings') {
+            this.initSettingsPage();
         } else if (this.currentPage === '/face-library') {
             this.initFaceLibraryPage();
-        } else if (this.currentPage === '/camera-sync') {
-            this.initCameraSyncPage();
+        } else if (this.currentPage === '/camera-photos' || this.currentPage === '/camera-sync') {
+            this.initCameraPhotosPage();
         } else if (this.currentPage === '/cameras') {
             this.initCamerasPage();
         } else if (this.currentPage === '/live-view') {
@@ -183,24 +199,26 @@ class AttendanceApp {
 
     handleAttendanceUpdate(message) {
         console.log('Attendance update:', message);
-        this.showToast(`${message.employeeName} - ${message.status}`, 'info');
+        this.showToast(`${this.displayName(message)} - ${message.status}`, 'info');
         this.refreshCurrentData();
     }
 
     handleStatsUpdate(stats) {
         console.log('Stats update:', stats);
         this.updateStatsDisplay(stats);
+        document.dispatchEvent(new CustomEvent('attendance:stats', { detail: stats }));
     }
 
     handleNewDetection(detection) {
         console.log('New detection:', detection);
         this.showToast(
-            `${this.translate('detected', 'Detected')}: ${detection.employeeName} (${detection.direction})`,
+            `${this.translate('detected', 'Detected')}: ${this.displayName(detection)} (${this.directionLabel(this.directionOf(detection))})`,
             'success'
         );
         this.addDetectionToTable(detection);
         this.addLiveDetection(detection);
         this.addRealtimeAttendance(detection);
+        document.dispatchEvent(new CustomEvent('attendance:detection', { detail: detection }));
     }
 
     handleCameraStatus(status) {
@@ -275,21 +293,13 @@ class AttendanceApp {
     }
 
     // ==================== DASHBOARD ====================
+    // The HR dashboard is a self-contained module (static/js/dashboard.js, loaded inside the
+    // dashboard fragment). It owns its own widgets, charts, draggable layout and polling, and
+    // listens for the 'attendance:stats' / 'attendance:detection' events dispatched below.
     initDashboard() {
-        this.loadDashboardStats();
-        this.loadRecentDetections();
-        this.loadRealtimeAttendance();
-        this.loadOnLeaveEmployees();
-        this.loadSyncWidgets();
-
-        // Auto-refresh every 2 seconds
-        setInterval(() => {
-            this.loadDashboardStats();
-            this.loadRecentDetections();
-            this.loadRealtimeAttendance();
-            this.loadOnLeaveEmployees();
-            this.loadSyncWidgets();
-        }, 2000);
+        if (window.HrDashboard) {
+            window.HrDashboard.init(this);
+        }
     }
 
     // ==================== SYNC WIDGETS ====================
@@ -359,8 +369,8 @@ class AttendanceApp {
                 <div class="rt-photo-cap">${capture}<span>${this.translate('rtCapture', 'Capture')}</span></div>
             </div>
             <div class="rt-info">
-                <div class="rt-name">${rec.employeeName}</div>
-                <div class="rt-meta">${rec.employeeId} &bull; ${this.formatTime(rec.checkIn)} &bull; ${rec.direction || 'IN'} &bull; ${rec.similarityScore ? rec.similarityScore.toFixed(0) + '%' : '-'}</div>
+                <div class="rt-name">${this.escapeHtml(this.displayName(rec))}</div>
+                <div class="rt-meta">${rec.employeeId} &bull; ${this.formatTime(this.eventTimeOf(rec))} &bull; ${this.directionBadge(this.directionOf(rec))} &bull; ${rec.similarityScore ? rec.similarityScore.toFixed(0) + '%' : '-'}</div>
             </div>
             <div class="rt-badge rt-${cls}">${this.realtimeBadgeLabel(rec.status)}</div>`;
     }
@@ -400,8 +410,11 @@ class AttendanceApp {
             employeePhotoUrl: detection.employeePhotoUrl,
             faceImageUrl: detection.faceImageUrl,
             employeeName: detection.employeeName,
+            employeeNameKurdish: detection.employeeNameKurdish,
             employeeId: detection.employeeId,
-            checkIn: detection.timestamp,
+            checkIn: detection.checkIn || detection.timestamp,
+            checkOut: detection.checkOut,
+            eventTime: detection.timestamp,
             direction: detection.direction,
             similarityScore: detection.similarityScore,
             status: detection.status
@@ -457,7 +470,7 @@ class AttendanceApp {
                     <i class="fas fa-user"></i>
                 </div>
                 <div class="detection-info">
-                    <div class="detection-name">${leave.employeeName}</div>
+                    <div class="detection-name">${this.escapeHtml(this.displayName(leave))}</div>
                     <div class="detection-meta">
                         ${leave.employeeId} &bull; ${typeLabel}
                     </div>
@@ -598,7 +611,7 @@ class AttendanceApp {
                     ? `<img src="${record.faceImageUrl}" class="face-thumb" alt="face">`
                     : '<div class="face-thumb face-thumb-empty"><i class="fas fa-user"></i></div>'}</td>
                 <td>${record.employeeId}</td>
-                <td>${record.employeeName}</td>
+                <td>${this.escapeHtml(this.displayName(record))}</td>
                 <td>${record.department || '-'}</td>
                 <td>${this.formatTime(record.checkIn)}</td>
                 <td>${record.checkOut ? this.formatTime(record.checkOut) : '-'}</td>
@@ -611,6 +624,68 @@ class AttendanceApp {
     getStatusLabel(status) {
         const key = 'status' + status.charAt(0).toUpperCase() + status.slice(1).toLowerCase();
         return this.translate(key, status);
+    }
+
+    /** Derived presence state for a record: IN_PROGRESS ("In work"), CHECKED_OUT ("Left work"), NONE. */
+    workStateOf(record) {
+        if (record && record.workState) return record.workState;
+        if (record && record.checkOut) return 'CHECKED_OUT';
+        if (record && record.checkIn) return 'IN_PROGRESS';
+        return 'NONE';
+    }
+
+    workStateBadge(record) {
+        const state = this.workStateOf(record);
+        if (state === 'IN_PROGRESS') {
+            return `<span class="badge badge-present"><i class="fas fa-person-walking-arrow-right"></i> ${this.translate('workStateInWork', 'In work')}</span>`;
+        }
+        if (state === 'CHECKED_OUT') {
+            return `<span class="badge badge-leave"><i class="fas fa-right-from-bracket"></i> ${this.translate('workStateLeftWork', 'Left work')}</span>`;
+        }
+        return `<span class="badge badge-absent">${this.translate('workStateNone', '—')}</span>`;
+    }
+
+    /** Direction of the latest camera event on a record / live detection: 'IN' or 'OUT'. */
+    directionOf(record) {
+        if (record && (record.direction === 'IN' || record.direction === 'OUT')) return record.direction;
+        return record && record.checkOut ? 'OUT' : 'IN';
+    }
+
+    directionLabel(direction) {
+        return direction === 'OUT'
+            ? this.translate('cameraRoleOut', 'Check-out')
+            : this.translate('cameraRoleIn', 'Check-in');
+    }
+
+    /** Translated Check-in / Check-out badge for a camera event. */
+    directionBadge(direction) {
+        return direction === 'OUT'
+            ? `<span class="badge badge-late"><i class="fas fa-right-from-bracket"></i> ${this.directionLabel('OUT')}</span>`
+            : `<span class="badge badge-present"><i class="fas fa-right-to-bracket"></i> ${this.directionLabel('IN')}</span>`;
+    }
+
+    /** When the latest event of a record happened: the check-out for an OUT, otherwise the check-in. */
+    eventTimeOf(record) {
+        if (!record) return null;
+        if (this.directionOf(record) === 'OUT' && record.checkOut) return record.checkOut;
+        return record.eventTime || record.checkIn;
+    }
+
+    /**
+     * What a stored camera event (face match / capture) did to attendance: a Check-in or Check-out
+     * badge, or why it changed nothing. Empty for events recorded before this link existed.
+     */
+    attendanceActionBadge(action) {
+        switch (action) {
+            case 'CHECK_IN': return this.directionBadge('IN');
+            case 'CHECK_OUT': return this.directionBadge('OUT');
+            case 'DUPLICATE': return `<span class="badge badge-leave">${this.translate('eventActionDuplicate', 'Repeat sighting')}</span>`;
+            case 'PENDING_REVIEW': return `<span class="badge badge-leave">${this.translate('eventActionPendingReview', 'Awaiting review')}</span>`;
+            case 'LOW_SIMILARITY': return `<span class="badge badge-absent">${this.translate('eventActionLowSimilarity', 'Low similarity')}</span>`;
+            case 'NOT_RECOGNIZED': return `<span class="badge badge-absent">${this.translate('eventActionNotRecognized', 'Not recognized')}</span>`;
+            case 'REJECTED': return `<span class="badge badge-absent">${this.translate('eventActionRejected', 'Rejected')}</span>`;
+            default: return '';
+        }
     }
 
     updateStatsDisplay(stats) {
@@ -630,9 +705,13 @@ class AttendanceApp {
         // Search handler
         const searchInput = document.getElementById('attendance-search');
         if (searchInput) {
-            searchInput.addEventListener('input', (e) => {
-                this.filterAttendanceTable(e.target.value);
-            });
+            searchInput.addEventListener('input', () => this.applyAttendanceFilters());
+        }
+
+        // In work / Left work filter
+        const stateFilter = document.getElementById('work-state-filter');
+        if (stateFilter) {
+            stateFilter.addEventListener('change', () => this.applyAttendanceFilters());
         }
 
         // Date filter
@@ -681,42 +760,69 @@ class AttendanceApp {
         if (!tbody) return;
 
         if (records.length === 0) {
-            tbody.innerHTML = `<tr><td colspan="9" style="text-align:center;color:var(--hk-text-muted)">${this.translate('noRecords', 'No records found')}</td></tr>`;
+            tbody.innerHTML = `<tr><td colspan="10" style="text-align:center;color:var(--hk-text-muted)">${this.translate('noRecords', 'No records found')}</td></tr>`;
+            this.renderWorkStateCounts(records);
             return;
         }
 
         tbody.innerHTML = records.map(record => {
-            const name = record.employeeName || '-';
+            const name = this.displayName(record);
+            const searchText = this.employeeSearchText(record);
             const status = record.status || 'PRESENT';
             return `
-            <tr data-employee-id="${record.employeeId}" data-name="${name.toLowerCase()}">
+            <tr data-employee-id="${record.employeeId}" data-name="${this.escapeHtml(searchText)}"
+                data-work-state="${this.workStateOf(record)}"${record.notes ? ` title="${this.escapeHtml(record.notes)}"` : ''}>
                 <td>${record.employeeId}</td>
-                <td>${name}</td>
+                <td>${this.escapeHtml(name)}</td>
                 <td>${record.department || '-'}</td>
                 <td>${record.attendanceDate}</td>
                 <td>${this.formatTime(record.checkIn)}</td>
                 <td>${record.checkOut ? this.formatTime(record.checkOut) : '-'}</td>
                 <td>${record.workHours ? record.workHours.toFixed(2) + 'h' : '-'}</td>
                 <td><span class="badge badge-${status.toLowerCase()}">${this.getStatusLabel(status)}</span></td>
+                <td>${this.workStateBadge(record)}</td>
                 <td>
                     <button class="btn btn-sm btn-secondary btn-icon" onclick="app.manualCheckout(${record.id})"
-                        ${record.checkOut ? 'disabled' : ''} title="${this.translate('checkOutSuccess', 'Check Out')}">
+                        ${record.checkOut ? 'disabled' : ''} title="${this.translate('checkOutAction', 'Check Out')}">
                         <i class="fas fa-sign-out-alt"></i>
                     </button>
                 </td>
             </tr>
         `;
         }).join('');
+        this.renderWorkStateCounts(records);
+        // The table is redrawn on every refresh: put the search and the in work / left work filter back.
+        this.applyAttendanceFilters();
     }
 
-    filterAttendanceTable(query) {
-        const rows = document.querySelectorAll('#attendance-table-body tr');
-        const lowerQuery = query.toLowerCase();
-        rows.forEach(row => {
-            const empId = row.getAttribute('data-employee-id') || '';
+    /** "In work: N · Left work: M" summary next to the attendance filters. */
+    renderWorkStateCounts(records) {
+        const el = document.getElementById('work-state-counts');
+        if (!el) return;
+        const inWork = records.filter(r => this.workStateOf(r) === 'IN_PROGRESS').length;
+        const left = records.filter(r => this.workStateOf(r) === 'CHECKED_OUT').length;
+        el.innerHTML =
+            `<span class="badge badge-present">${this.translate('workStateInWork', 'In work')}: ${inWork}</span> ` +
+            `<span class="badge badge-leave">${this.translate('workStateLeftWork', 'Left work')}: ${left}</span>`;
+    }
+
+    /** Show only the attendance rows matching the search box and the in work / left work filter. */
+    applyAttendanceFilters() {
+        const searchInput = document.getElementById('attendance-search');
+        const stateFilter = document.getElementById('work-state-filter');
+        const lowerQuery = (searchInput && searchInput.value ? searchInput.value : '').toLowerCase();
+        const state = stateFilter ? stateFilter.value : '';
+        document.querySelectorAll('#attendance-table-body tr[data-employee-id]').forEach(row => {
+            const empId = (row.getAttribute('data-employee-id') || '').toLowerCase();
             const name = row.getAttribute('data-name') || '';
-            row.style.display = (empId.includes(lowerQuery) || name.includes(lowerQuery)) ? '' : 'none';
+            const matchesQuery = !lowerQuery || empId.includes(lowerQuery) || name.includes(lowerQuery);
+            const matchesState = !state || row.getAttribute('data-work-state') === state;
+            row.style.display = (matchesQuery && matchesState) ? '' : 'none';
         });
+    }
+
+    filterAttendanceTable() {
+        this.applyAttendanceFilters();
     }
 
     async manualCheckout(recordId) {
@@ -929,9 +1035,9 @@ class AttendanceApp {
                     ? `<img src="${record.faceImageUrl}" class="face-thumb" alt="face">`
                     : '<div class="face-thumb face-thumb-empty"><i class="fas fa-user"></i></div>'}
                 <div class="detection-info">
-                    <div class="detection-name">${record.employeeName}</div>
+                    <div class="detection-name">${this.escapeHtml(this.displayName(record))}</div>
                     <div class="detection-meta">
-                        ${record.employeeId} &bull; ${this.formatTime(record.checkIn)} &bull; ${record.direction || 'IN'}
+                        ${record.employeeId} &bull; ${this.formatTime(this.eventTimeOf(record))} &bull; ${this.directionBadge(this.directionOf(record))}
                     </div>
                 </div>
                 <div class="detection-similarity">${record.similarityScore ? record.similarityScore.toFixed(0) + '%' : '-'}</div>
@@ -953,9 +1059,9 @@ class AttendanceApp {
                 ? `<img src="${detection.faceImageUrl}" class="face-thumb" alt="face">`
                 : '<div class="face-thumb face-thumb-empty"><i class="fas fa-user"></i></div>'}
             <div class="detection-info">
-                <div class="detection-name">${detection.employeeName}</div>
+                <div class="detection-name">${this.escapeHtml(this.displayName(detection))}</div>
                 <div class="detection-meta">
-                    ${detection.employeeId} &bull; ${this.formatTime(detection.timestamp)} &bull; ${detection.direction || 'IN'}
+                    ${detection.employeeId} &bull; ${this.formatTime(detection.timestamp)} &bull; ${this.directionBadge(this.directionOf(detection))}
                 </div>
             </div>
             <div class="detection-similarity">${detection.similarityScore ? detection.similarityScore.toFixed(0) + '%' : '-'}</div>
@@ -966,6 +1072,38 @@ class AttendanceApp {
         while (container.children.length > 20) {
             container.removeChild(container.lastChild);
         }
+    }
+
+    // ==================== SETTINGS PAGE ====================
+    /** Load and save the live face-similarity threshold (the other fields are display-only). */
+    async initSettingsPage() {
+        const input = document.getElementById('setting-similarity-threshold');
+        if (!input) return;
+        try {
+            const response = await this.ajaxGet('/api/settings/recognition');
+            if (response.success && response.data) {
+                input.value = Math.round(Number(response.data.similarityThreshold));
+            }
+        } catch (e) {
+            console.error('Failed to load settings:', e);
+        }
+        document.getElementById('btn-save-settings')?.addEventListener('click', async () => {
+            const value = Number(input.value);
+            if (!Number.isFinite(value) || value < 50 || value > 100) {
+                this.showToast(this.translate('settingsThresholdRange', 'Similarity threshold must be between 50 and 100'), 'error');
+                input.focus();
+                return;
+            }
+            try {
+                const response = await this.ajaxPut('/api/settings/recognition', { similarityThreshold: value });
+                this.showToast(response.success
+                    ? this.translate('settingsSaved', 'Settings saved')
+                    : (response.message || this.translate('operationFailed', 'Operation failed')),
+                    response.success ? 'success' : 'error');
+            } catch (e) {
+                this.showToast(this.translate('operationFailed', 'Operation failed'), 'error');
+            }
+        });
     }
 
     // ==================== EMPLOYEES PAGE ====================
@@ -981,8 +1119,19 @@ class AttendanceApp {
             this.saveEmployee();
         });
 
+        // Warn while typing if the Employee ID is already used (debounced; add mode only).
+        document.getElementById('emp-id')?.addEventListener('input', () => {
+            clearTimeout(this.empIdCheckTimer);
+            this.setEmployeeIdError(null);
+            this.empIdCheckTimer = setTimeout(() => this.checkEmployeeIdAvailable(), 400);
+        });
+
         document.getElementById('emp-photo')?.addEventListener('change', (e) => {
             this.previewEmployeePhoto(e.target.files[0]);
+        });
+
+        document.getElementById('employee-search')?.addEventListener('input', (e) => {
+            this.filterEmployeesTable(e.target.value);
         });
     }
 
@@ -1002,14 +1151,14 @@ class AttendanceApp {
         if (!tbody) return;
 
         tbody.innerHTML = employees.map(emp => `
-            <tr>
+            <tr data-name="${this.escapeHtml(this.employeeSearchText(emp))}">
                 <td>${emp.employeeId}</td>
                 <td>
                     ${emp.faceImageUrl
                         ? `<img src="${emp.faceImageUrl}" class="face-thumb" alt="face">`
                         : '<div class="face-thumb face-thumb-empty"><i class="fas fa-user"></i></div>'}
                 </td>
-                <td>${this.displayName(emp)}</td>
+                <td>${this.escapeHtml(this.displayName(emp))}</td>
                 <td>${emp.groupName ? `<span class="badge badge-leave">${this.escapeHtml(emp.groupName)}</span>` : '-'}</td>
                 <td><span class="badge badge-leave">${this.escapeHtml(this.translate('employeeCategory' + (emp.category || 'EMPLOYEE'), emp.category || 'EMPLOYEE'))}</span></td>
                 <td>${emp.department || '-'}</td>
@@ -1026,10 +1175,10 @@ class AttendanceApp {
                         : '-'}
                 </td>
                 <td>
-                    <button class="btn btn-sm btn-secondary btn-icon" onclick="app.openCameraTargetsModal(${emp.id}, this.dataset.name)" data-name="${this.displayName(emp)}" title="${this.translate('employees.manageCameras', 'Cameras')}">
+                    <button class="btn btn-sm btn-secondary btn-icon" onclick="app.openCameraTargetsModal(${emp.id}, this.dataset.name)" data-name="${this.escapeHtml(this.displayName(emp))}" title="${this.translate('employees.manageCameras', 'Cameras')}">
                         <i class="fas fa-camera"></i>
                     </button>
-                    <button class="btn btn-sm btn-secondary btn-icon" onclick="app.openFaceSamplesModal(${emp.id}, this.dataset.name)" data-name="${this.displayName(emp)}" title="${this.translate('faceSamples.title', 'Face photos')}">
+                    <button class="btn btn-sm btn-secondary btn-icon" onclick="app.openFaceSamplesModal(${emp.id}, this.dataset.name)" data-name="${this.escapeHtml(this.displayName(emp))}" title="${this.translate('faceSamples.title', 'Face photos')}">
                         <i class="fas fa-images"></i>
                     </button>
                     <button class="btn btn-sm btn-secondary btn-icon" onclick="app.editEmployee(${emp.id})" title="${this.translate('editEmployee', 'Edit')}">
@@ -1050,6 +1199,14 @@ class AttendanceApp {
         `).join('');
     }
 
+    filterEmployeesTable(query) {
+        const lowerQuery = query.toLocaleLowerCase();
+        document.querySelectorAll('#employees-table-body tr').forEach(row => {
+            const searchText = row.getAttribute('data-name') || '';
+            row.style.display = searchText.includes(lowerQuery) ? '' : 'none';
+        });
+    }
+
     async openEmployeeModal(employee = null) {
         const modal = document.getElementById('employee-modal');
         const title = document.getElementById('modal-title');
@@ -1059,7 +1216,12 @@ class AttendanceApp {
             ? this.translate('editEmployee', 'Edit Employee')
             : this.translate('addEmployee', 'Add Employee');
         document.getElementById('employee-id-hidden').value = employee?.id || '';
-        document.getElementById('emp-id').value = employee?.employeeId || '';
+        const empIdInput = document.getElementById('emp-id');
+        empIdInput.value = employee?.employeeId || '';
+        // The Employee ID is fixed once created (update ignores it), so lock it when editing.
+        empIdInput.readOnly = !!employee;
+        clearTimeout(this.empIdCheckTimer);
+        this.setEmployeeIdError(null);
         document.getElementById('emp-name').value = employee?.fullName || '';
         document.getElementById('emp-name-kurdish').value = employee?.fullNameKurdish || '';
         document.getElementById('emp-dept').value = employee?.department || '';
@@ -1071,6 +1233,8 @@ class AttendanceApp {
 
         const photoInput = document.getElementById('emp-photo');
         if (photoInput) photoInput.value = '';
+        const extraPhotosInput = document.getElementById('emp-extra-photos');
+        if (extraPhotosInput) extraPhotosInput.value = '';
         this.setEmployeePhotoPreview(employee?.faceImageUrl || null);
         if (employee) {
             // When editing, pre-check only the cameras that already have the face,
@@ -1107,10 +1271,55 @@ class AttendanceApp {
         select.value = selectedId ? String(selectedId) : '';
     }
 
+    /** Show (message) or hide (null) the error under the Employee ID field. */
+    setEmployeeIdError(message) {
+        const input = document.getElementById('emp-id');
+        const error = document.getElementById('emp-id-error');
+        if (error) {
+            if (message) error.textContent = message;
+            error.style.display = message ? 'block' : 'none';
+        }
+        if (input) input.style.borderColor = message ? '#dc3545' : '';
+    }
+
+    /**
+     * Ask the server whether the typed Employee ID is already used (any group, active or not,
+     * case-insensitive). Returns true when it is free. Only checked when adding.
+     */
+    async checkEmployeeIdAvailable() {
+        if (document.getElementById('employee-id-hidden').value) return true;
+        const value = document.getElementById('emp-id').value.trim();
+        if (!value) return true;
+        try {
+            const response = await this.ajaxGet(`/api/employees/exists?employeeId=${encodeURIComponent(value)}`);
+            // Ignore a stale answer if the user kept typing.
+            if (document.getElementById('emp-id').value.trim() !== value) return true;
+            if (response.success && response.data === true) {
+                this.setEmployeeIdError(this.translate('employeeIdExists', 'This Employee ID already exists'));
+                return false;
+            }
+        } catch (e) {
+            // Network problem: let the server-side check on save decide.
+        }
+        return true;
+    }
+
     async saveEmployee() {
         const id = document.getElementById('employee-id-hidden').value;
+        if (!id) {
+            const empId = document.getElementById('emp-id').value.trim();
+            if (!empId) {
+                this.setEmployeeIdError(this.translate('employeeIdRequired', 'Employee ID is required'));
+                return;
+            }
+            clearTimeout(this.empIdCheckTimer);
+            if (!(await this.checkEmployeeIdAvailable())) {
+                document.getElementById('emp-id').focus();
+                return;
+            }
+        }
         const data = {
-            employeeId: document.getElementById('emp-id').value,
+            employeeId: document.getElementById('emp-id').value.trim(),
             fullName: document.getElementById('emp-name').value,
             fullNameKurdish: document.getElementById('emp-name-kurdish').value,
             department: document.getElementById('emp-dept').value,
@@ -1141,8 +1350,20 @@ class AttendanceApp {
                         || (id ? this.translate('employeeUpdated', 'Employee updated') : this.translate('employeeCreated', 'Employee created')),
                     'success'
                 );
+                // Take the extra reference photos (sides, up/down, ...) before closing, so reopening the
+                // form for the next employee while they upload cannot mix up the selections.
+                const extraInput = document.getElementById('emp-extra-photos');
+                const extraFiles = extraInput ? Array.from(extraInput.files || []) : [];
+                if (extraInput) extraInput.value = '';
+                const savedId = id || response.data?.id;
                 this.closeModal('employee-modal');
                 this.loadEmployees();
+                if (extraFiles.length > 0 && savedId) {
+                    const outcome = await this.uploadFaceSampleFiles(savedId, extraFiles, 'AUTO', false);
+                    this.showToast(`${outcome.added} / ${extraFiles.length} ${this.translate('faceSamples.addedCount', 'photo(s) added')}`
+                        + (outcome.failures.length ? ` — ${outcome.failures.join('; ')}` : ''),
+                        outcome.added === extraFiles.length ? 'success' : 'error');
+                }
             } else {
                 this.showToast(response.message, 'error');
             }
@@ -1392,12 +1613,14 @@ class AttendanceApp {
             if (uploadEl) uploadEl.style.display = enabled ? '' : 'none';
             const samples = data.samples || [];
             this._faceSamples = samples;
+            this.renderFacePoseSlots(samples);
             grid.innerHTML = samples.length > 0
                 ? samples.map((s, i) => `
                     <div class="face-sample-card ${s.primary ? 'face-sample-primary' : ''}">
                         <img src="${s.imageUrl}" alt="" loading="lazy">
                         <div class="face-sample-body">
                             <span class="badge ${s.primary ? 'badge-present' : (s.source === 'UPLOADED' ? 'badge-leave' : 'badge-late')}">${this.faceSampleSourceLabel(s.source)}</span>
+                            ${s.pose ? `<span class="badge face-sample-pose">${this.escapeHtml(this.facePoseLabel(s.pose))}</span>` : ''}
                             <div class="face-sample-meta">
                                 ${s.qualityScore != null ? `${this.translate('faceSamples.quality', 'Quality')} ${Math.round(Number(s.qualityScore) * 100)}%` : ''}
                                 ${s.matchScore != null ? ` &bull; ${this.translate('faceSamples.match', 'Match')} ${Math.round(Number(s.matchScore) * 100)}%` : ''}
@@ -1418,46 +1641,139 @@ class AttendanceApp {
         return this.t[key] ? `${this.t[key]} (${result.message})` : (result.message || result.code);
     }
 
-    /** Upload the chosen photos one per request so each gets its own accept/reject answer. */
-    async uploadFaceSamples() {
-        const id = this.faceSamplesEmployeeId;
-        const input = document.getElementById('face-samples-input');
-        const files = input ? Array.from(input.files || []) : [];
-        if (!id || files.length === 0) {
-            this.showToast(this.translate('faceSamples.chooseFiles', 'Choose one or more photos first'), 'error');
-            return;
-        }
-        const force = document.getElementById('face-samples-force')?.checked;
-        const button = document.getElementById('face-samples-upload-btn');
+    /**
+     * Upload photos for an employee one per request, so each gets its own accept/reject answer.
+     * pose: FRONT, LEFT, RIGHT, UP, DOWN, OTHER or AUTO. Shows per-file results in the Face photos
+     * dialog when it is open. Returns { added, failures: ["file: reason", ...] }.
+     */
+    async uploadFaceSampleFiles(employeeId, files, pose = 'OTHER', force = false) {
         const resultsEl = document.getElementById('face-samples-results');
-        if (button) button.disabled = true;
+        // Show per-file results only in the Face photos dialog of this same employee (it may be
+        // closed or reopened for someone else while the photos upload).
+        const dialogShowsThisEmployee = () => resultsEl
+            && document.getElementById('face-samples-modal')?.classList.contains('active')
+            && String(this.faceSamplesEmployeeId) === String(employeeId);
         const lines = [];
+        const failures = [];
         let added = 0;
         for (const file of files) {
             const formData = new FormData();
             formData.append('photos', file);
+            formData.append('pose', pose);
             if (force) formData.append('force', 'true');
             let result;
             try {
-                const response = await this.ajaxUpload(`/api/employees/${id}/face-samples`, formData);
+                const response = await this.ajaxUpload(`/api/employees/${employeeId}/face-samples`, formData);
                 result = (response.data && response.data[0]) || { accepted: false, code: 'ERROR', message: response.message };
             } catch (e) {
                 result = { accepted: false, code: 'ERROR', message: e.message };
             }
-            if (result.accepted) added++;
-            const safeName = (file.name || '').replace(/[<>&"]/g, '');
-            const text = result.accepted
-                ? this.translate('faceSamples.added', 'Added')
-                : this.faceSampleIssueText(result).replace(/[<>&]/g, '');
-            lines.push(`<div class="face-samples-result ${result.accepted ? 'ok' : 'fail'}">
-                <i class="fas ${result.accepted ? 'fa-check' : 'fa-xmark'}"></i> <b>${safeName}</b>: ${text}</div>`);
-            if (resultsEl) resultsEl.innerHTML = lines.join('');
+            const name = file.name || '';
+            if (result.accepted) {
+                added++;
+            } else {
+                failures.push(`${name}: ${this.faceSampleIssueText(result)}`);
+            }
+            if (dialogShowsThisEmployee()) {
+                const safeName = name.replace(/[<>&"]/g, '');
+                const text = result.accepted
+                    ? this.translate('faceSamples.added', 'Added')
+                    : this.faceSampleIssueText(result).replace(/[<>&]/g, '');
+                lines.push(`<div class="face-samples-result ${result.accepted ? 'ok' : 'fail'}">
+                    <i class="fas ${result.accepted ? 'fa-check' : 'fa-xmark'}"></i> <b>${safeName}</b>: ${text}</div>`);
+                resultsEl.innerHTML = lines.join('');
+            }
         }
-        if (button) button.disabled = false;
+        return { added, failures };
+    }
+
+    /** "Other photos" upload in the Face photos dialog. */
+    async uploadFaceSamples() {
+        const input = document.getElementById('face-samples-input');
+        const files = input ? Array.from(input.files || []) : [];
+        await this.uploadFaceSamplesWithPose(files, 'OTHER', document.getElementById('face-samples-upload-btn'));
         if (input) input.value = '';
-        this.showToast(`${added} / ${files.length} ${this.translate('faceSamples.addedCount', 'photo(s) added')}`,
-            added > 0 ? 'success' : 'error');
-        this.loadFaceSamples();
+    }
+
+    async uploadFaceSamplesWithPose(files, pose, button) {
+        const id = this.faceSamplesEmployeeId;
+        if (!id || files.length === 0) {
+            this.showToast(this.translate('faceSamples.chooseFiles', 'Choose one or more photos first'), 'error');
+            return;
+        }
+        // One upload at a time: the server's photo-limit and near-duplicate checks assume it.
+        if (this._faceSampleUploadBusy) return;
+        this._faceSampleUploadBusy = true;
+        this.setFaceSampleUploadBusy(true, button);
+        const force = document.getElementById('face-samples-force')?.checked;
+        try {
+            const { added } = await this.uploadFaceSampleFiles(id, files, pose, force);
+            this.showToast(`${added} / ${files.length} ${this.translate('faceSamples.addedCount', 'photo(s) added')}`,
+                added > 0 ? 'success' : 'error');
+        } finally {
+            this._faceSampleUploadBusy = false;
+            this.setFaceSampleUploadBusy(false, button);
+        }
+        if (String(this.faceSamplesEmployeeId) === String(id)) this.loadFaceSamples();
+    }
+
+    /** Disable the angle slots and the upload button while photos are uploading. */
+    setFaceSampleUploadBusy(busy, button) {
+        if (button) button.disabled = busy;
+        const uploadBtn = document.getElementById('face-samples-upload-btn');
+        if (uploadBtn) uploadBtn.disabled = busy;
+        document.querySelectorAll('#face-pose-slots .face-pose-slot').forEach(b => { b.disabled = busy; });
+    }
+
+    /** The angle slots shown in the Face photos dialog, in display order. */
+    facePoseSlots() {
+        return [
+            { pose: 'FRONT', icon: 'fa-user', label: this.translate('faceSamples.pose.FRONT', 'Front') },
+            { pose: 'LEFT', icon: 'fa-arrow-left', label: this.translate('faceSamples.pose.LEFT', 'Turned left') },
+            { pose: 'RIGHT', icon: 'fa-arrow-right', label: this.translate('faceSamples.pose.RIGHT', 'Turned right') },
+            { pose: 'UP', icon: 'fa-arrow-up', label: this.translate('faceSamples.pose.UP', 'Looking up') },
+            { pose: 'DOWN', icon: 'fa-arrow-down', label: this.translate('faceSamples.pose.DOWN', 'Looking down') }
+        ];
+    }
+
+    facePoseLabel(pose) {
+        if (!pose) return '';
+        const slot = this.facePoseSlots().find(s => s.pose === pose);
+        return slot ? slot.label : this.translate('faceSamples.pose.OTHER', 'Other');
+    }
+
+    /** One card per angle: the newest photo of that angle (or an empty "add" card) and a count. */
+    renderFacePoseSlots(samples) {
+        const container = document.getElementById('face-pose-slots');
+        if (!container) return;
+        container.innerHTML = this.facePoseSlots().map(slot => {
+            const ofPose = samples.filter(s => s.pose === slot.pose);
+            const latest = ofPose[ofPose.length - 1];
+            return `
+                <button type="button" class="face-pose-slot ${latest ? 'filled' : ''}" onclick="app.pickFacePosePhoto('${slot.pose}')"
+                        title="${this.escapeHtml(slot.label)}">
+                    ${latest
+                        ? `<img src="${latest.imageUrl}" alt="" loading="lazy">`
+                        : `<span class="face-pose-icon"><i class="fas ${slot.icon}"></i></span>`}
+                    <span class="face-pose-label">${this.escapeHtml(slot.label)}</span>
+                    <span class="face-pose-count">${ofPose.length > 0
+                        ? `<i class="fas fa-check"></i> ${ofPose.length}`
+                        : `<i class="fas fa-plus"></i> ${this.escapeHtml(this.translate('faceSamples.pose.add', 'Add'))}`}</span>
+                </button>`;
+        }).join('');
+    }
+
+    /** Open the file chooser for one angle slot; the chosen photos upload right away with that pose. */
+    pickFacePosePhoto(pose) {
+        const input = document.getElementById('face-pose-input');
+        if (!input || this._faceSampleUploadBusy) return;
+        input.value = '';
+        input.onchange = async () => {
+            const files = Array.from(input.files || []);
+            input.value = '';
+            if (files.length > 0) await this.uploadFaceSamplesWithPose(files, pose, null);
+        };
+        input.click();
     }
 
     async deleteFaceSample(index) {
@@ -1658,6 +1974,19 @@ class AttendanceApp {
         }, 10000);
     }
 
+    /**
+     * Camera Photos page (the photo grid itself lives in camera-photos.html): the parts that came
+     * from the old Face Library page - captures awaiting verification and the InsightFace report.
+     */
+    initCameraPhotosPage() {
+        this.faceCaptures = [];
+        this.pendingReviews = [];
+        this.loadPendingReviews();
+        this.loadInsightFaceStatus();
+        document.getElementById('btn-run-calibration')?.addEventListener('click', () => this.runCalibration());
+        this.captureRefreshTimer = setInterval(() => this.loadPendingReviews(), 10000);
+    }
+
     /** Load uncertain InsightFace suggestions awaiting review. */
     async loadPendingReviews() {
         try {
@@ -1669,6 +1998,21 @@ class AttendanceApp {
         } catch (e) {
             console.error('Failed to load pending reviews:', e);
         }
+    }
+
+    localizedMatchNote(capture) {
+        let note = capture.matchNote || '';
+        [
+            [capture.candidateEmployeeName,
+                this.localizedName(capture.candidateEmployeeName, capture.candidateEmployeeNameKurdish, '')],
+            [capture.alternativeEmployeeName,
+                this.localizedName(capture.alternativeEmployeeName, capture.alternativeEmployeeNameKurdish, '')]
+        ].forEach(([english, localized]) => {
+            if (english && localized && english !== localized) {
+                note = note.split(english).join(localized);
+            }
+        });
+        return note;
     }
 
     renderPendingReviews(items) {
@@ -1691,7 +2035,7 @@ class AttendanceApp {
                             ? this.translate('faceLibrary.cameraCheck', 'Camera match check')
                             : this.translate('faceLibrary.insightFace', 'InsightFace')}${c.candidateScore != null ? ' &bull; ' + Math.round(Number(c.candidateScore) * 100) + '%' : ''}
                     </span>
-                    <div class="capture-name">${c.candidateEmployeeName || this.translate('faceLibraryUnknown', 'Unknown')}</div>
+                    <div class="capture-name">${this.escapeHtml(this.localizedName(c.candidateEmployeeName, c.candidateEmployeeNameKurdish, this.translate('faceLibraryUnknown', 'Unknown')))}</div>
                     <div class="capture-meta">
                         <i class="fas fa-id-badge"></i> ${c.candidateEmployeeId || '-'}
                     </div>
@@ -1699,7 +2043,7 @@ class AttendanceApp {
                         <i class="fas fa-video"></i> ${c.cameraName || '-'}
                     </div>
                     <div class="capture-meta"><i class="far fa-clock"></i> ${this.formatTime(c.capturedAt)}</div>
-                    ${c.matchNote ? `<div class="capture-meta capture-note"><i class="fas fa-circle-info"></i> ${String(c.matchNote).replace(/[<>&]/g, '')}</div>` : ''}
+                    ${c.matchNote ? `<div class="capture-meta capture-note"><i class="fas fa-circle-info"></i> ${this.escapeHtml(this.localizedMatchNote(c))}</div>` : ''}
                 </div>
                 <div class="capture-actions">
                     <button class="btn btn-primary" onclick="app.confirmPendingReview(${c.id})">
@@ -1708,7 +2052,7 @@ class AttendanceApp {
                     ${c.alternativeEmployeeId ? `
                     <button class="btn btn-secondary" onclick="app.confirmPendingReview(${c.id}, this.dataset.emp)" data-emp="${String(c.alternativeEmployeeId).replace(/"/g, '')}"
                             title="${this.translate('faceLibrary.confirmAlternative', 'Record attendance for this person instead')}">
-                        <i class="fas fa-user-check"></i> ${String(c.alternativeEmployeeName || c.alternativeEmployeeId).replace(/[<>&]/g, '')}${c.alternativeScore != null ? ' (' + Math.round(Number(c.alternativeScore) * 100) + '%)' : ''}
+                        <i class="fas fa-user-check"></i> ${this.escapeHtml(this.localizedName(c.alternativeEmployeeName, c.alternativeEmployeeNameKurdish, c.alternativeEmployeeId))}${c.alternativeScore != null ? ' (' + Math.round(Number(c.alternativeScore) * 100) + '%)' : ''}
                     </button>` : ''}
                     <button class="btn btn-secondary" onclick="app.rejectPendingReview(${c.id})">
                         <i class="fas fa-xmark"></i> ${this.translate('faceLibrary.reject', 'Reject')}
@@ -1768,6 +2112,8 @@ class AttendanceApp {
     }
 
     async loadFaceCaptures() {
+        // Only the old Face Library page has this grid (pending reviews are shown on Camera Photos too).
+        if (!document.getElementById('face-capture-grid')) return;
         const filter = document.getElementById('face-camera-filter');
         const cameraId = filter && filter.value ? filter.value : '';
         try {
@@ -1795,11 +2141,12 @@ class AttendanceApp {
                     <span class="badge ${c.matched ? 'badge-present' : 'badge-absent'}" style="align-self:flex-start;">
                         ${c.matched ? this.translate('faceLibraryMatched', 'Matched') : this.translate('faceLibraryUnknown', 'Unknown')}
                     </span>
-                    <div class="capture-name">${c.matchedEmployeeName || c.personName || this.translate('faceLibraryUnknown', 'Unknown')}</div>
+                    <div class="capture-name">${this.escapeHtml(this.localizedName(c.matchedEmployeeName || c.personName, c.matchedEmployeeNameKurdish, this.translate('faceLibraryUnknown', 'Unknown')))}</div>
                     <div class="capture-meta">
                         <i class="fas fa-video"></i> ${c.cameraName || '-'}
                         ${c.similarity != null ? ` &bull; ${Number(c.similarity).toFixed(0)}%` : ''}
                     </div>
+                    ${c.attendanceAction ? `<div class="capture-meta">${this.attendanceActionBadge(c.attendanceAction)}</div>` : ''}
                     <div class="capture-meta"><i class="far fa-clock"></i> ${this.formatTime(c.capturedAt)}</div>
                 </div>
                 <div class="capture-actions">
@@ -1825,7 +2172,7 @@ class AttendanceApp {
 
         document.getElementById('cap-emp-id').value = '';
         document.getElementById('cap-emp-name').value = capture.matchedEmployeeName || capture.personName || '';
-        document.getElementById('cap-emp-name-kurdish').value = '';
+        document.getElementById('cap-emp-name-kurdish').value = capture.matchedEmployeeNameKurdish || '';
         document.getElementById('cap-emp-dept').value = '';
         document.getElementById('cap-emp-position').value = '';
         document.getElementById('cap-emp-category').value = 'EMPLOYEE';
@@ -1877,196 +2224,6 @@ class AttendanceApp {
             }
         } catch (e) {
             console.error('Failed to delete capture:', e);
-        }
-    }
-
-    // ==================== CAMERA FACE SYNC PAGE ====================
-    initCameraSyncPage() {
-        this.faceLibPeople = [];
-        this.selectedCameraId = null;
-
-        const cameraSelect = document.getElementById('sync-camera-select');
-        const btnLoad = document.getElementById('btn-load-face-lib');
-        const btnSync = document.getElementById('btn-sync-face-lib');
-        const btnSyncAll = document.getElementById('btn-sync-all');
-
-        cameraSelect?.addEventListener('change', () => {
-            this.selectedCameraId = cameraSelect.value || null;
-            const has = !!this.selectedCameraId;
-            if (btnLoad) btnLoad.disabled = !has;
-            if (btnSync) btnSync.disabled = !has;
-            if (!has) {
-                document.getElementById('face-lib-table-container').innerHTML =
-                    `<div style="text-align:center;color:var(--hk-text-muted);padding:30px;">${this.translate('cameraSyncNoCamera', 'Select a camera and click Load to see its face library.')}</div>`;
-                document.getElementById('sync-stats').style.display = 'none';
-            }
-        });
-
-        btnLoad?.addEventListener('click', () => this.loadCameraFaceLibrary());
-        btnSync?.addEventListener('click', () => this.syncCameraFaceLibrary());
-        btnSyncAll?.addEventListener('click', () => this.syncAllCameras());
-    }
-
-    async loadCameraFaceLibrary() {
-        if (!this.selectedCameraId) return;
-        const container = document.getElementById('face-lib-table-container');
-        container.innerHTML = `<div style="text-align:center;color:var(--hk-text-muted);padding:30px;">${this.translate('loading', 'Loading...')}</div>`;
-        try {
-            const response = await this.ajaxGet(`/api/cameras/${this.selectedCameraId}/face-library`);
-            if (response.success && response.data) {
-                this.faceLibPeople = response.data;
-                this.renderFaceLibTable(this.faceLibPeople);
-                this.updateSyncStats(this.faceLibPeople);
-            } else {
-                container.innerHTML = `<div style="text-align:center;color:var(--hk-danger,#dc3545);padding:30px;">${response.message || this.translate('cameraSyncLoadFailed', 'Could not load face library')}</div>`;
-            }
-        } catch (e) {
-            container.innerHTML = `<div style="text-align:center;color:var(--hk-danger,#dc3545);padding:30px;">${this.translate('cameraSyncLoadFailed', 'Could not load face library')}</div>`;
-        }
-    }
-
-    renderFaceLibTable(people) {
-        const container = document.getElementById('face-lib-table-container');
-        if (!container) return;
-        if (!people || people.length === 0) {
-            container.innerHTML = `<div style="text-align:center;color:var(--hk-text-muted);padding:30px;">${this.translate('cameraSyncEmpty', 'Face library is empty')}</div>`;
-            return;
-        }
-        const rows = people.map(p => {
-            const statusBadge = p.inDatabase
-                ? (p.employeeActive
-                    ? `<span class="badge badge-present">${this.translate('cameraSyncInDb', 'In Database')}</span>`
-                    : `<span class="badge badge-absent">${this.translate('cameraSyncDeactivated', 'Deactivated')}</span>`)
-                : `<span class="badge badge-late">${this.translate('cameraSyncNotInDb', 'Not in DB')}</span>`;
-            return `<tr>
-                <td>${p.pid || '-'}</td>
-                <td>${p.name || '-'}</td>
-                <td>${p.certificateNumber || '-'}</td>
-                <td>${statusBadge}</td>
-                <td>${p.inDatabase ? (p.employeeName || '-') : '-'}</td>
-                <td>
-                    ${!p.inDatabase ? `<button class="btn btn-sm btn-primary" onclick="app.importPerson('${p.pid}','${p.certificateNumber || ''}')" title="${this.translate('cameraSyncImport', 'Import as Employee')}">
-                        <i class="fas fa-user-plus"></i>
-                    </button>` : ''}
-                    <button class="btn btn-sm btn-secondary" onclick="app.deleteCameraPerson('${p.pid}')" title="${this.translate('cameraSyncDeleteFromCam', 'Remove from camera')}">
-                        <i class="fas fa-trash"></i>
-                    </button>
-                </td>
-            </tr>`;
-        }).join('');
-        container.innerHTML = `<div class="table-responsive"><table class="table">
-            <thead><tr>
-                <th>PID</th>
-                <th>${this.translate('cameraSyncColName', 'Name')}</th>
-                <th>${this.translate('cameraSyncColCert', 'Certificate / Emp ID')}</th>
-                <th>${this.translate('cameraSyncColStatus', 'Status')}</th>
-                <th>${this.translate('cameraSyncColDbName', 'DB Employee')}</th>
-                <th>${this.translate('cameraSyncColActions', 'Actions')}</th>
-            </tr></thead>
-            <tbody>${rows}</tbody>
-        </table></div>`;
-    }
-
-    updateSyncStats(people) {
-        const stats = document.getElementById('sync-stats');
-        if (!stats) return;
-        const total = people.length;
-        const linked = people.filter(p => p.inDatabase && p.employeeActive).length;
-        const notInDb = people.filter(p => !p.inDatabase).length;
-        const deactivated = people.filter(p => p.inDatabase && !p.employeeActive).length;
-        document.getElementById('stat-total').textContent = total;
-        document.getElementById('stat-linked').textContent = linked;
-        document.getElementById('stat-imported').textContent = notInDb;
-        document.getElementById('stat-removed').textContent = deactivated;
-        stats.style.display = 'block';
-    }
-
-    async syncCameraFaceLibrary() {
-        if (!this.selectedCameraId) return;
-        const btn = document.getElementById('btn-sync-face-lib');
-        if (btn) { btn.disabled = true; btn.innerHTML = `<i class="fas fa-spinner fa-spin"></i> ${this.translate('cameraSyncSyncing', 'Syncing...')}`; }
-        try {
-            const response = await this.ajaxPost(`/api/cameras/${this.selectedCameraId}/face-library/sync`, {});
-            if (response.success && response.data) {
-                this.showSyncResult(response.data);
-                this.showToast(this.translate('cameraSyncDone', 'Sync completed'), 'success');
-                this.loadCameraFaceLibrary();
-            } else {
-                this.showToast(response.message || this.translate('cameraSyncFailed', 'Sync failed'), 'error');
-            }
-        } catch (e) {
-            this.showToast(this.translate('cameraSyncFailed', 'Sync failed'), 'error');
-        } finally {
-            if (btn) { btn.disabled = false; btn.innerHTML = `<i class="fas fa-sync"></i> ${this.translate('cameraSyncSync', 'Sync')}`; }
-        }
-    }
-
-    async syncAllCameras() {
-        const btn = document.getElementById('btn-sync-all');
-        if (btn) { btn.disabled = true; btn.innerHTML = `<i class="fas fa-spinner fa-spin"></i> ${this.translate('cameraSyncSyncing', 'Syncing...')}`; }
-        try {
-            const response = await this.ajaxPost('/api/cameras/face-library/sync-all', {});
-            if (response.success && response.data) {
-                let allMessages = [];
-                for (const [camName, result] of Object.entries(response.data)) {
-                    allMessages.push(`<strong>${camName}</strong>: ${result.imported} imported, ${result.linked} linked, ${result.removed} removed`);
-                }
-                this.showSyncResult({ messages: allMessages });
-                this.showToast(this.translate('cameraSyncDone', 'Sync completed'), 'success');
-                if (this.selectedCameraId) this.loadCameraFaceLibrary();
-            } else {
-                this.showToast(response.message || this.translate('cameraSyncFailed', 'Sync failed'), 'error');
-            }
-        } catch (e) {
-            this.showToast(this.translate('cameraSyncFailed', 'Sync failed'), 'error');
-        } finally {
-            if (btn) { btn.disabled = false; btn.innerHTML = `<i class="fas fa-cloud-download-alt"></i> ${this.translate('cameraSyncSyncAll', 'Sync All')}`; }
-        }
-    }
-
-    showSyncResult(result) {
-        const panel = document.getElementById('sync-result-panel');
-        if (!panel) return;
-        const msgs = (result.messages || []).map(m => `<li>${m}</li>`).join('');
-        const summary = result.imported !== undefined
-            ? `<strong>${result.imported}</strong> imported, <strong>${result.linked}</strong> linked, <strong>${result.removed}</strong> removed, <strong>${result.skipped}</strong> skipped`
-            : '';
-        panel.innerHTML = `<div class="alert alert-success" style="margin-bottom:0;">
-            <i class="fas fa-check-circle"></i> ${summary}
-            ${msgs ? `<ul style="margin-top:8px;margin-bottom:0;padding-left:20px;">${msgs}</ul>` : ''}
-        </div>`;
-        panel.style.display = 'block';
-    }
-
-    /** Import a single person from the camera as an employee (calls the full sync which handles it). */
-    async importPerson(pid, certNumber) {
-        if (!this.selectedCameraId) return;
-        try {
-            const response = await this.ajaxPost(`/api/cameras/${this.selectedCameraId}/face-library/sync`, {});
-            if (response.success) {
-                this.showToast(this.translate('cameraSyncDone', 'Sync completed'), 'success');
-                this.loadCameraFaceLibrary();
-            } else {
-                this.showToast(response.message || this.translate('cameraSyncFailed', 'Sync failed'), 'error');
-            }
-        } catch (e) {
-            this.showToast(this.translate('cameraSyncFailed', 'Sync failed'), 'error');
-        }
-    }
-
-    async deleteCameraPerson(pid) {
-        if (!confirm(this.translate('cameraSyncDeleteConfirm', 'Remove this person from the camera face library?'))) return;
-        if (!this.selectedCameraId) return;
-        try {
-            const response = await this.ajaxDelete(`/api/cameras/${this.selectedCameraId}/face-library/${pid}`);
-            if (response.success) {
-                this.showToast(this.translate('cameraSyncDeleted', 'Person removed from camera'), 'success');
-                this.loadCameraFaceLibrary();
-            } else {
-                this.showToast(response.message || this.translate('cameraSyncDeleteFailed', 'Could not remove person'), 'error');
-            }
-        } catch (e) {
-            this.showToast(this.translate('cameraSyncDeleteFailed', 'Could not remove person'), 'error');
         }
     }
 
@@ -2237,6 +2394,7 @@ class AttendanceApp {
                 <td>${cam.cameraName}</td>
                 <td>${cam.ipAddress}:${cam.port}</td>
                 <td>${cam.location || '-'}</td>
+                <td>${this.cameraRoleBadge(cam.directionRole)}</td>
                 <td>
                     <span class="badge ${cam.isConnected ? 'badge-present' : 'badge-absent'}">
                         ${cam.isConnected ? this.translate('online', 'Online') : this.translate('offline', 'Offline')}
@@ -2307,6 +2465,17 @@ class AttendanceApp {
         `).join('');
     }
 
+    cameraRoleLabel(role) {
+        if (role === 'CHECK_IN') return this.translate('cameraRoleIn', 'Check-in');
+        if (role === 'CHECK_OUT') return this.translate('cameraRoleOut', 'Check-out');
+        return this.translate('cameraRoleAuto', 'Auto');
+    }
+
+    cameraRoleBadge(role) {
+        const cls = role === 'CHECK_IN' ? 'badge-present' : (role === 'CHECK_OUT' ? 'badge-late' : 'badge-leave');
+        return `<span class="badge ${cls}">${this.cameraRoleLabel(role)}</span>`;
+    }
+
     async testCamera(id) {
         try {
             const response = await this.ajaxPost(`/api/cameras/${id}/test`);
@@ -2335,6 +2504,7 @@ class AttendanceApp {
         document.getElementById('cam-ws-port').value = camera?.websocketPort || 7681;
         document.getElementById('cam-rtsp-port').value = camera?.rtspPort || 554;
         document.getElementById('cam-location').value = camera?.location || '';
+        document.getElementById('cam-direction-role').value = camera?.directionRole || 'AUTO';
 
         modal.classList.add('active');
     }
@@ -2353,6 +2523,7 @@ class AttendanceApp {
             websocketPort: parseInt(document.getElementById('cam-ws-port').value),
             rtspPort: parseInt(document.getElementById('cam-rtsp-port').value),
             location: document.getElementById('cam-location').value,
+            directionRole: document.getElementById('cam-direction-role').value,
             isActive: true
         };
 
@@ -2525,9 +2696,9 @@ class AttendanceApp {
             actions += `<button class="btn btn-sm btn-secondary btn-icon" onclick="app.deleteLeave(${leave.id})" title="Delete"><i class="fas fa-trash"></i></button>`;
 
             return `
-            <tr data-name="${leave.employeeName.toLowerCase()}" data-type="${((leave.leaveTypeName || '') + ' ' + (leave.leaveTypeCode || '')).toLowerCase()}">
+            <tr data-name="${this.escapeHtml(this.employeeSearchText(leave))}" data-type="${this.escapeHtml(((leave.leaveTypeName || '') + ' ' + (leave.leaveTypeCode || '')).toLowerCase())}">
                 <td>${leave.employeeId}</td>
-                <td>${leave.employeeName}</td>
+                <td>${this.escapeHtml(this.displayName(leave))}</td>
                 <td>${leave.department || '-'}</td>
                 <td>${typeLabel}</td>
                 <td>${this.formatDate(leave.startDate)}</td>
@@ -2581,7 +2752,7 @@ class AttendanceApp {
             return `
             <tr>
                 <td>${leave.employeeId}</td>
-                <td>${leave.employeeName}</td>
+                <td>${this.escapeHtml(this.displayName(leave))}</td>
                 <td>${leave.department || '-'}</td>
                 <td>${typeLabel}</td>
                 <td>${this.formatDate(leave.startDate)}</td>
@@ -2620,7 +2791,7 @@ class AttendanceApp {
             return `
             <tr>
                 <td>${leave.employeeId}</td>
-                <td>${leave.employeeName}</td>
+                <td>${this.escapeHtml(this.displayName(leave))}</td>
                 <td>${leave.department || '-'}</td>
                 <td>${typeLabel}</td>
                 <td>${this.formatDate(leave.startDate)}</td>
@@ -2665,7 +2836,7 @@ class AttendanceApp {
             return `
             <tr>
                 <td>${leave.employeeId}</td>
-                <td>${leave.employeeName}</td>
+                <td>${this.escapeHtml(this.displayName(leave))}</td>
                 <td>${leave.department || '-'}</td>
                 <td>${typeLabel}</td>
                 <td>${this.formatDate(leave.startDate)}</td>
@@ -3274,7 +3445,7 @@ class AttendanceApp {
         container.innerHTML = this.groupModalEmployees.map(emp => `
             <label style="display:flex;align-items:center;gap:8px;padding:4px 0;">
                 <input type="checkbox" class="group-employee-check" value="${emp.id}" ${selectedIds.includes(emp.id) ? 'checked' : ''}>
-                <span>${emp.employeeId} - ${this.displayName(emp)}</span>
+                <span>${emp.employeeId} - ${this.escapeHtml(this.displayName(emp))}</span>
             </label>
         `).join('');
     }
@@ -3959,8 +4130,10 @@ class AttendanceApp {
     formatTime(dateTimeStr) {
         if (!dateTimeStr) return '-';
         const date = new Date(dateTimeStr);
-        const locale = this.t.isRTL ? 'ku-Arab-IQ' : 'en-US';
-        return date.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+        if (Number.isNaN(date.getTime())) return '-';
+        return [date.getHours(), date.getMinutes(), date.getSeconds()]
+            .map(value => String(value).padStart(2, '0'))
+            .join(':');
     }
 
     showToast(message, type = 'info') {
@@ -3990,5 +4163,7 @@ document.addEventListener('click', (e) => {
     }
 });
 
-// Initialize app
+// Initialize app. A top-level `const` is NOT a property of window, so expose it explicitly:
+// security-admin.js and dashboard.js look for `window.app`.
 const app = new AttendanceApp();
+window.app = app;

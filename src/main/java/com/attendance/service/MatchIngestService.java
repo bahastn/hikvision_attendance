@@ -115,10 +115,12 @@ public class MatchIngestService {
                 byte[] picture = match.facePicUrl != null
                         ? isapiClient.downloadPicture(camera, match.facePicUrl).orElse(null)
                         : null;
-                eventProcessor.process(camera, event, picture);
-                faceMatchService.markAttendanceProcessed(record);
+                FaceEventProcessor.Outcome outcome = eventProcessor.process(camera, event, picture);
+                // Link the stored camera event to the check-in / check-out it produced.
+                faceMatchService.markAttendanceProcessed(record, outcome);
                 processed++;
-                messages.add("Processed " + match.name + " (" + match.certificateNumber + ") at " + matchTime);
+                messages.add("Processed " + match.name + " (" + match.certificateNumber + ") at " + matchTime
+                        + (outcome != null && outcome.action() != null ? " -> " + outcome.action() : ""));
             } catch (Exception e) {
                 failed++;
                 oldestFailed = oldestFailed == null ? match.snapTimeMillis : Math.min(oldestFailed, match.snapTimeMillis);

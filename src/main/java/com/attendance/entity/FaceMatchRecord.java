@@ -107,6 +107,19 @@ public class FaceMatchRecord {
     @Column(name = "process_error", length = 500)
     private String processError;
 
+    /**
+     * What this camera event did to the employee's attendance once it was processed:
+     * {@code CHECK_IN}, {@code CHECK_OUT}, {@code DUPLICATE} (a repeat sighting that changed
+     * nothing), {@code PENDING_REVIEW} (waiting for a human decision), {@code LOW_SIMILARITY} or
+     * {@code NOT_RECOGNIZED}. Null for matches processed before this link existed.
+     */
+    @Column(name = "attendance_action", length = 20)
+    private String attendanceAction;
+
+    /** The attendance record (the employee's day) this event checked in or out; null when none. */
+    @Column(name = "attendance_record_id")
+    private Long attendanceRecordId;
+
     @PrePersist
     protected void onCreate() {
         createdAt = LocalDateTime.now();

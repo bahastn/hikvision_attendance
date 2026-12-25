@@ -50,25 +50,38 @@ public interface FaceMatchRecordRepository extends JpaRepository<FaceMatchRecord
     /**
      * Paginated, filtered search for the Face Matches page. All filters are optional
      * (pass {@code null} to ignore). {@code q} is matched, already lower-cased and wrapped in
-     * {@code %...%}, against the camera-reported person name and the certificate/ID number.
-     * Ordered newest first.
+     * {@code %...%}, against the camera-reported name/ID and the current English or Kurdish name
+     * of an employee linked by database id or certificate number. Ordered newest first.
      */
-    @Query("SELECT f FROM FaceMatchRecord f WHERE "
+    @Query("SELECT f FROM FaceMatchRecord f "
+            + "LEFT JOIN Employee linkedEmployee ON linkedEmployee.id = f.employeeId "
+            + "LEFT JOIN Employee certificateEmployee ON certificateEmployee.employeeId = f.certificateNumber "
+            + "WHERE "
             + "(:status IS NULL OR f.status = :status) AND "
             + "(:cameraId IS NULL OR f.camera.id = :cameraId) AND "
             + "(:minSimilarity IS NULL OR f.similarity >= :minSimilarity) AND "
+            + "(:action IS NULL OR f.attendanceAction = :action) AND "
             + "(:from IS NULL OR f.matchTime >= :from) AND "
             + "(:to IS NULL OR f.matchTime <= :to) AND "
             + "(:q IS NULL OR LOWER(COALESCE(f.personName, '')) LIKE :q "
-            + "          OR LOWER(COALESCE(f.certificateNumber, '')) LIKE :q) "
+            + "          OR LOWER(COALESCE(f.certificateNumber, '')) LIKE :q "
+            + "          OR LOWER(COALESCE(linkedEmployee.fullName, '')) LIKE :q "
+            + "          OR LOWER(COALESCE(linkedEmployee.fullNameKurdish, '')) LIKE :q "
+            + "          OR LOWER(COALESCE(certificateEmployee.fullName, '')) LIKE :q "
+            + "          OR LOWER(COALESCE(certificateEmployee.fullNameKurdish, '')) LIKE :q) "
             + "ORDER BY f.matchTime DESC")
     Page<FaceMatchRecord> search(@Param("status") FaceMatchRecord.MatchStatus status,
                                  @Param("cameraId") Long cameraId,
                                  @Param("minSimilarity") Double minSimilarity,
+                                 @Param("action") String action,
                                  @Param("from") LocalDateTime from,
                                  @Param("to") LocalDateTime to,
                                  @Param("q") String q,
                                  Pageable pageable);
+
+    /** The match behind a capture that was held for review (same camera, same camera time). */
+    List<FaceMatchRecord> findByCameraIdAndMatchTimeAndAttendanceAction(
+            Long cameraId, LocalDateTime matchTime, String attendanceAction);
 
     long countByStatus(FaceMatchRecord.MatchStatus status);
 

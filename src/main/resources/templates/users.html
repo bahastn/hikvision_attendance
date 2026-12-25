@@ -92,7 +92,10 @@
                         <div class="col-6" id="user-password-group">
                             <div class="form-group">
                                 <label class="form-label" for="user-password" th:text="#{users.tempPassword} + ' *'">Temporary password *</label>
-                                <input type="password" class="form-control" id="user-password" autocomplete="new-password">
+                                <input type="password" class="form-control" id="user-password" autocomplete="new-password"
+                                       th:attr="minlength=${passwordMinLength}">
+                                <small style="color:var(--hk-text-muted);font-size:11px;display:block;"
+                                       th:text="#{account.password.rules(${passwordMinLength})}">At least 10 characters, with letters and digits.</small>
                                 <small style="color:var(--hk-text-muted);font-size:11px;" th:text="#{users.tempPasswordHint}">The user must change it at first sign-in.</small>
                             </div>
                         </div>
@@ -133,7 +136,10 @@
                     <p id="reset-user-name" style="margin-top:0;font-weight:600;"></p>
                     <div class="form-group">
                         <label class="form-label" for="reset-password" th:text="#{users.tempPassword}">Temporary password</label>
-                        <input type="password" class="form-control" id="reset-password" required autocomplete="new-password">
+                        <input type="password" class="form-control" id="reset-password" required autocomplete="new-password"
+                               th:attr="minlength=${passwordMinLength}">
+                        <small style="color:var(--hk-text-muted);font-size:11px;display:block;"
+                               th:text="#{account.password.rules(${passwordMinLength})}">At least 10 characters, with letters and digits.</small>
                         <small style="color:var(--hk-text-muted);font-size:11px;" th:text="#{users.resetHint}">The user is signed out everywhere and must choose a new password at next sign-in.</small>
                     </div>
                 </div>

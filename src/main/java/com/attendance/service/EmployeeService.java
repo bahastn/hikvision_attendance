@@ -93,11 +93,17 @@ public class EmployeeService {
 
     @Transactional
     public EmployeeDTO createEmployee(EmployeeDTO dto) {
-        employeeRepository.findByEmployeeId(dto.getEmployeeId()).ifPresent(e -> {
-            throw new RuntimeException("Employee ID '" + dto.getEmployeeId() + "' already exists");
-        });
+        // Check the cleaned (trimmed) code, case-insensitively, so " E001" or "e001"
+        // cannot slip past as a second copy of an existing "E001".
+        String employeeId = clean("Employee ID", dto.getEmployeeId());
+        if (employeeId == null) {
+            throw new IllegalArgumentException("Employee ID is required");
+        }
+        if (isEmployeeIdTaken(employeeId)) {
+            throw new IllegalArgumentException("Employee ID '" + employeeId + "' already exists");
+        }
         Employee emp = Employee.builder()
-                .employeeId(clean("Employee ID", dto.getEmployeeId()))
+                .employeeId(employeeId)
                 .fullName(clean("Full name", dto.getFullName()))
                 .fullNameKurdish(clean("Full name (Kurdish)", dto.getFullNameKurdish()))
                 .department(clean("Department", dto.getDepartment()))
@@ -109,6 +115,15 @@ public class EmployeeService {
                 .group(findGroup(dto.getGroupId()))
                 .build();
         return toDTO(employeeRepository.save(emp));
+    }
+
+    /** True if an employee (active or not) already uses this code, ignoring case and surrounding spaces. */
+    @Transactional(readOnly = true)
+    public boolean isEmployeeIdTaken(String employeeId) {
+        if (employeeId == null || employeeId.isBlank()) {
+            return false;
+        }
+        return employeeRepository.existsByEmployeeIdIgnoreCase(employeeId.trim());
     }
 
     @Transactional

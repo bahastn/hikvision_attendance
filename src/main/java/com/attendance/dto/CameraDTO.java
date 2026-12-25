@@ -21,4 +21,6 @@ public class CameraDTO {
     private Boolean isConnected;
     private String location;
     private String lastSync;
+    /** AUTO, CHECK_IN or CHECK_OUT — which attendance direction this camera records. */
+    private String directionRole;
 }

@@ -52,6 +52,18 @@ public class CameraConfig {
     @Column(name = "is_connected")
     private Boolean isConnected = false;
 
+    /**
+     * Whether this camera records check-ins, check-outs, or decides automatically. For a two-camera
+     * site set one camera to {@code CHECK_IN} (the entrance) and one to {@code CHECK_OUT} (the exit),
+     * so every sighting is unambiguous. {@code AUTO} (the default, and how historical/null rows are
+     * treated) keeps the legacy behaviour: the first sighting of the day is a check-in and a later
+     * one is a check-out.
+     */
+    @Column(name = "direction_role")
+    @Enumerated(EnumType.STRING)
+    @Builder.Default
+    private CameraDirection directionRole = CameraDirection.AUTO;
+
     @Column(name = "location")
     private String location;
 
@@ -89,5 +101,15 @@ public class CameraConfig {
     @PrePersist
     protected void onCreate() {
         createdAt = LocalDateTime.now();
+    }
+
+    /** The attendance direction a camera is responsible for. */
+    public enum CameraDirection {
+        /** Decide per event: first sighting of the day is a check-in, a later one a check-out. */
+        AUTO,
+        /** Every sighting is a check-in (entrance camera). */
+        CHECK_IN,
+        /** Every sighting is a check-out (exit camera). */
+        CHECK_OUT
     }
 }

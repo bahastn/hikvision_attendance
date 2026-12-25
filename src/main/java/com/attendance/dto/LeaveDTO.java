@@ -15,6 +15,7 @@ public class LeaveDTO {
     private Long groupId;
     private String employeeId;
     private String employeeName;
+    private String employeeNameKurdish;
     private String department;
     /** Input: the chosen leave type id. */
     private Long leaveTypeId;

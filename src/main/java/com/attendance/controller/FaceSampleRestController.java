@@ -1,6 +1,7 @@
 package com.attendance.controller;
 
 import com.attendance.dto.ApiResponse;
+import com.attendance.entity.EmployeeFaceSample;
 import com.attendance.security.AccessControlService;
 import com.attendance.security.RequiresPermission;
 import com.attendance.service.insightface.FaceSampleService;
@@ -54,7 +55,9 @@ public class FaceSampleRestController {
     public ResponseEntity<ApiResponse<List<Map<String, Object>>>> upload(
             @PathVariable Long employeeId,
             @RequestParam("photos") List<MultipartFile> photos,
-            @RequestParam(defaultValue = "false") boolean force) {
+            @RequestParam(defaultValue = "false") boolean force,
+            @RequestParam(required = false) String pose) {
+        EmployeeFaceSample.Pose facePose = EmployeeFaceSample.Pose.parse(pose);
         access.requireEmployee(EMPLOYEES, MODIFY, employeeId);
         if (photos == null || photos.isEmpty()) {
             return ResponseEntity.badRequest().body(ApiResponse.error("Please choose at least one photo"));
@@ -67,7 +70,7 @@ public class FaceSampleRestController {
             r.put("file", photo.getOriginalFilename());
             try {
                 FaceSampleService.AddOutcome outcome =
-                        sampleService.addUploadedSample(employeeId, photo.getBytes(), force, username);
+                        sampleService.addUploadedSample(employeeId, photo.getBytes(), facePose, force, username);
                 r.put("accepted", outcome.accepted());
                 r.put("code", outcome.code());
                 r.put("message", outcome.message());

@@ -81,6 +81,19 @@ public class FaceSampleService {
      */
     @Transactional
     public AddOutcome addUploadedSample(Long employeeDbId, byte[] rawPhoto, boolean force, String username) {
+        return addUploadedSample(employeeDbId, rawPhoto, EmployeeFaceSample.Pose.OTHER, force, username);
+    }
+
+    /**
+     * Add one extra photo taken from a given direction (front, turned left/right, looking up/down).
+     * Side and up/down photos get a larger allowed head turn/tilt; see {@link InsightFaceSettings#samplePolicy(EmployeeFaceSample.Pose)}.
+     */
+    @Transactional
+    public AddOutcome addUploadedSample(Long employeeDbId, byte[] rawPhoto, EmployeeFaceSample.Pose pose,
+                                        boolean force, String username) {
+        if (pose == null) {
+            pose = EmployeeFaceSample.Pose.OTHER;
+        }
         if (!isEnabled()) {
             return AddOutcome.reject("DISABLED", "InsightFace is disabled (set insightface.enabled=true)");
         }
@@ -104,7 +117,7 @@ public class FaceSampleService {
         if (faces.isEmpty() && !client.isAvailable()) {
             return AddOutcome.reject("SERVICE_UNAVAILABLE", "The InsightFace service is not reachable");
         }
-        FaceQuality.Assessment assessment = FaceQuality.assessEnrollment(faces, settings.samplePolicy());
+        FaceQuality.Assessment assessment = FaceQuality.assessEnrollment(faces, settings.samplePolicy(pose));
         if (!assessment.ok()) {
             return AddOutcome.reject(assessment.issue().name(), assessment.detail());
         }
@@ -134,11 +147,13 @@ public class FaceSampleService {
             return AddOutcome.reject("STORAGE_ERROR", "Could not save the photo: " + e.getMessage());
         }
 
-        EmployeeFaceSample saved = sampleRepository.save(buildSample(employeeDbId, EmployeeFaceSample.Source.UPLOADED,
-                imageUrl, vector, face, assessment.score(), username));
+        EmployeeFaceSample row = buildSample(employeeDbId, EmployeeFaceSample.Source.UPLOADED,
+                imageUrl, vector, face, assessment.score(), username);
+        row.setPose(pose == EmployeeFaceSample.Pose.AUTO ? classifyPose(face) : pose);
+        EmployeeFaceSample saved = sampleRepository.save(row);
         refreshAfterCommit(employeeDbId);
-        log.info("Added face sample #{} for employee {} (quality {})", saved.getId(), employee.getEmployeeId(),
-                String.format("%.2f", assessment.score()));
+        log.info("Added {} face sample #{} for employee {} (quality {}, yaw {}, pitch {})", pose, saved.getId(),
+                employee.getEmployeeId(), String.format("%.2f", assessment.score()), face.yaw(), face.pitch());
         return AddOutcome.ok(toDTO(saved), "Photo added");
     }
 
@@ -357,6 +372,17 @@ public class FaceSampleService {
 
     // ---- Helpers --------------------------------------------------------------------------------
 
+    /** Head within this many degrees of straight (both turn and tilt) counts as a front photo. */
+    static final double FRONT_POSE_DEGREES = 15;
+
+    /** For AUTO uploads: FRONT when the head is roughly straight, otherwise OTHER. */
+    static EmployeeFaceSample.Pose classifyPose(DetectedFace face) {
+        double yaw = face.yaw() != null ? Math.abs(face.yaw()) : 0;
+        double pitch = face.pitch() != null ? Math.abs(face.pitch()) : 0;
+        return yaw <= FRONT_POSE_DEGREES && pitch <= FRONT_POSE_DEGREES
+                ? EmployeeFaceSample.Pose.FRONT : EmployeeFaceSample.Pose.OTHER;
+    }
+
     EmployeeFaceSample buildSample(Long employeeDbId, EmployeeFaceSample.Source source, String imageUrl,
                                    float[] vector, DetectedFace face, double quality, String username) {
         return EmployeeFaceSample.builder()
@@ -449,6 +475,8 @@ public class FaceSampleService {
                 .employeeId(s.getEmployeeId())
                 .source(s.getSource() != null ? s.getSource().name() : null)
                 .primary(s.getSource() == EmployeeFaceSample.Source.ENROLLED)
+                .pose(s.getPose() != null ? s.getPose().name()
+                        : (s.getSource() == EmployeeFaceSample.Source.ENROLLED ? EmployeeFaceSample.Pose.FRONT.name() : null))
                 .imageUrl(s.getImageUrl())
                 .qualityScore(s.getQualityScore())
                 .detScore(s.getDetScore())

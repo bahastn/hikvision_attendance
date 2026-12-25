@@ -89,11 +89,12 @@ public class FaceLibraryReconcileService {
     public enum AppStatus { MISSING_ON_CAMERA, NOT_SENT }
 
     public record CameraPerson(String pid, String name, String certificateNumber, CameraStatus status,
-                               Long employeeDbId, String employeeId, String employeeName) {
+                               Long employeeDbId, String employeeId, String employeeName,
+                               String employeeNameKurdish) {
     }
 
-    public record AppEmployee(Long employeeDbId, String employeeId, String name, AppStatus status,
-                              String expectedPid, boolean hasPhoto) {
+    public record AppEmployee(Long employeeDbId, String employeeId, String name, String nameKurdish,
+                              AppStatus status, String expectedPid, boolean hasPhoto) {
     }
 
     public record Report(Long cameraId, String cameraName, LocalDateTime generatedAt, boolean reachable,
@@ -178,7 +179,8 @@ public class FaceLibraryReconcileService {
                 linked++;
             }
             cameraPeople.add(new CameraPerson(p.pid, p.name, cert, status,
-                    e != null ? e.getId() : null, e != null ? e.getEmployeeId() : null, e != null ? e.getFullName() : null));
+                    e != null ? e.getId() : null, e != null ? e.getEmployeeId() : null,
+                    e != null ? e.getFullName() : null, e != null ? e.getFullNameKurdish() : null));
         }
 
         List<AppEmployee> appEmployees = new ArrayList<>();
@@ -195,11 +197,12 @@ public class FaceLibraryReconcileService {
             boolean hasPhoto = storedPhoto(e).isPresent();
             if (pidByEmployee.containsKey(e.getId())) {
                 appEmployees.add(new AppEmployee(e.getId(), e.getEmployeeId(), e.getFullName(),
-                        AppStatus.MISSING_ON_CAMERA, pidByEmployee.get(e.getId()), hasPhoto));
+                        e.getFullNameKurdish(), AppStatus.MISSING_ON_CAMERA,
+                        pidByEmployee.get(e.getId()), hasPhoto));
                 missing++;
             } else if (hasPhoto) {
                 appEmployees.add(new AppEmployee(e.getId(), e.getEmployeeId(), e.getFullName(),
-                        AppStatus.NOT_SENT, null, true));
+                        e.getFullNameKurdish(), AppStatus.NOT_SENT, null, true));
                 notSent++;
             }
         }
@@ -238,7 +241,8 @@ public class FaceLibraryReconcileService {
                     if (options.link() && linkTarget(camera, p.employeeDbId(), p.pid())) {
                         linked++;
                     }
-                    if (options.fetchPhotos() && photos < maxPhotoDownloads && fetchPhotoIfMissing(camera, p.employeeDbId(), p.pid())) {
+                    if (options.fetchPhotos() && photos < maxPhotoDownloads && fetchPhotoIfMissing(camera, p.employeeDbId(), p.pid(),
+                            personByPid.containsKey(p.pid()) ? personByPid.get(p.pid()).picUrl : null)) {
                         photos++;
                         messages.add("Photo of " + p.employeeName() + " copied from the camera");
                     }
@@ -288,8 +292,8 @@ public class FaceLibraryReconcileService {
             }
         }
 
-        camera.setLastLibrarySync(LocalDateTime.now());
-        cameraRepository.save(camera);
+        // Targeted update, so an edit made on the Cameras page during the reconcile is kept.
+        cameraRepository.updateLastLibrarySync(camera.getId(), LocalDateTime.now());
         log.info("Face library reconcile on {}: {} linked, {} re-sent, {} sent, {} removed, {} cleared, {} photos, {} failed",
                 camera.getCameraName(), linked, resent, sent, removed, cleared, photos, failed);
         if (personByPid.isEmpty() && report.appEmployees().isEmpty()) {
@@ -345,12 +349,12 @@ public class FaceLibraryReconcileService {
      * When the employee has no photo in the app, download the camera's library photo and store it
      * as their enrollment photo (also used by InsightFace). Returns true when a photo was stored.
      */
-    private boolean fetchPhotoIfMissing(CameraConfig camera, Long employeeDbId, String pid) throws Exception {
+    private boolean fetchPhotoIfMissing(CameraConfig camera, Long employeeDbId, String pid, String picUrl) throws Exception {
         Employee employee = employeeRepository.findById(employeeDbId).orElse(null);
         if (employee == null || storedPhoto(employee).isPresent()) {
             return false;
         }
-        Optional<byte[]> photo = isapiClient.downloadFacePicture(camera, faceLibId, pid);
+        Optional<byte[]> photo = isapiClient.downloadFacePicture(camera, faceLibId, pid, picUrl);
         if (photo.isEmpty() || photo.get().length == 0) {
             return false;
         }
@@ -370,18 +374,33 @@ public class FaceLibraryReconcileService {
      */
     private Optional<Path> storedPhoto(Employee e) {
         Path standard = Paths.get(faceStorageDir, "enrolled", "employee_" + e.getId() + ".jpg");
-        if (Files.isRegularFile(standard)) {
+        if (isImageFile(standard)) {
             return Optional.of(standard);
         }
         String url = e.getFaceImageUrl();
         if (url != null && url.startsWith("/faces/")) {
             Path base = Paths.get(faceStorageDir).toAbsolutePath().normalize();
             Path file = base.resolve(url.substring("/faces/".length())).normalize();
-            if (file.startsWith(base) && Files.isRegularFile(file)) {
+            if (file.startsWith(base) && isImageFile(file)) {
                 return Optional.of(file);
             }
         }
         return Optional.empty();
+    }
+
+    /**
+     * True when the file exists and really is a JPEG/PNG. Older imports could save the camera's
+     * FaceAppendData XML under a .jpg name; such a file counts as "no photo" so it gets re-downloaded.
+     */
+    private static boolean isImageFile(Path file) {
+        if (!Files.isRegularFile(file)) {
+            return false;
+        }
+        try (java.io.InputStream in = Files.newInputStream(file)) {
+            return HikvisionIsapiClient.isImage(in.readNBytes(8));
+        } catch (java.io.IOException ex) {
+            return false;
+        }
     }
 
     /**

@@ -12,7 +12,7 @@
         </div>
         <div class="card-body">
             <div class="search-bar">
-                <input type="text" class="form-control" th:placeholder="#{employees.searchPlaceholder}" style="width:300px;">
+                <input type="text" class="form-control" id="employee-search" th:placeholder="#{employees.searchPlaceholder}" style="width:300px;">
             </div>
             <div style="overflow-x:auto;">
                 <table class="data-table">
@@ -65,7 +65,12 @@
                     <i class="fas fa-triangle-exclamation"></i>
                     <span th:text="#{faceSamples.disabled}">InsightFace is disabled, so extra photos cannot be added. Set INSIGHTFACE_ENABLED=true and start the InsightFace service.</span>
                 </div>
-                <div class="face-samples-upload" id="face-samples-upload">
+                <div id="face-samples-upload">
+                <div class="face-pose-title" th:text="#{faceSamples.poses.title}">Photos by angle — click a slot to add a photo taken that way</div>
+                <div id="face-pose-slots" class="face-pose-slots"></div>
+                <input type="file" id="face-pose-input" accept="image/jpeg,image/png,image/jpg" multiple style="display:none">
+                <div class="face-pose-title" th:text="#{faceSamples.poses.other}">Other photos (glasses, different lighting, ...)</div>
+                <div class="face-samples-upload">
                     <input type="file" class="form-control" id="face-samples-input" accept="image/jpeg,image/png,image/jpg" multiple>
                     <label class="face-samples-force">
                         <input type="checkbox" id="face-samples-force">
@@ -74,6 +79,7 @@
                     <button type="button" class="btn btn-primary" id="face-samples-upload-btn" onclick="app.uploadFaceSamples()">
                         <i class="fas fa-upload"></i> <span th:text="#{faceSamples.upload}">Upload</span>
                     </button>
+                </div>
                 </div>
                 <div id="face-samples-results" class="face-samples-results"></div>
                 <div id="face-samples-grid" class="face-samples-grid"></div>
@@ -96,7 +102,9 @@
                         <div class="col-4">
                             <div class="form-group">
                                 <label class="form-label" th:text="#{employees.form.employeeId}">Employee ID *</label>
-                                <input type="text" class="form-control" id="emp-id" required>
+                                <input type="text" class="form-control" id="emp-id" required autocomplete="off">
+                                <small id="emp-id-error" class="emp-id-error" style="display:none; color:#dc3545; font-size:12px; margin-top:4px;"
+                                       th:text="#{employees.idExists}">This Employee ID already exists</small>
                             </div>
                         </div>
                         <div class="col-4">
@@ -108,7 +116,7 @@
                         <div class="col-4">
                             <div class="form-group">
                                 <label class="form-label" th:text="#{employees.form.fullNameKurdish}">Full Name (Kurdish)</label>
-                                <input type="text" class="form-control" id="emp-name-kurdish">
+                                <input type="text" class="form-control" id="emp-name-kurdish" dir="rtl" lang="ckb" maxlength="255">
                             </div>
                         </div>
                     </div>
@@ -170,6 +178,11 @@
                                         <small style="color:var(--hk-text-muted);font-size:11px;" th:text="#{employees.form.photoHint}">JPEG face photo — pushed to the selected cameras</small>
                                     </div>
                                 </div>
+                            </div>
+                            <div class="form-group">
+                                <label class="form-label" th:text="#{employees.form.extraPhotos}">More face photos (sides, up/down, glasses...)</label>
+                                <input type="file" class="form-control" id="emp-extra-photos" accept="image/jpeg,image/png,image/jpg" multiple>
+                                <small style="color:var(--hk-text-muted);font-size:11px;" th:text="#{employees.form.extraPhotosHint}">Optional. Used by face recognition to recognize the person from different angles. You can also add them later with the Face photos button.</small>
                             </div>
                         </div>
                         <div class="col-6">

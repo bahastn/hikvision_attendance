@@ -27,5 +27,15 @@ public class FaceMatchRecordDTO {
     private LocalDateTime processedAt;
     private Long employeeId;
     private String employeeName;
+    private String employeeNameKurdish;
     private boolean hasPhoto;
+    /** Role of the camera that saw the match: AUTO, CHECK_IN or CHECK_OUT. */
+    private String cameraRole;
+    /**
+     * What the event did to attendance: CHECK_IN, CHECK_OUT, DUPLICATE, PENDING_REVIEW,
+     * LOW_SIMILARITY, NOT_RECOGNIZED; null when not processed yet (or processed before the link existed).
+     */
+    private String attendanceAction;
+    /** The attendance record this event checked in or out, when any. */
+    private Long attendanceRecordId;
 }

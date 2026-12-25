@@ -41,6 +41,7 @@ public class ImportPreview {
         private boolean inDatabase;
         private Long employeeDbId;
         private String employeeName;
+        private String employeeNameKurdish;
         private boolean employeeActive;
         private String conflictReason;
         private String suggestedAction;

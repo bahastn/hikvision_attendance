@@ -24,6 +24,7 @@
                                 <th th:text="#{cameras.name}">Name</th>
                                 <th th:text="#{table.address}">Address</th>
                                 <th th:text="#{table.location}">Location</th>
+                                <th th:text="#{cameras.form.direction}">Role</th>
                                 <th th:text="#{table.status}">Status</th>
                                 <th th:text="#{table.active}">Active</th>
                                 <th th:text="#{table.lastSync}">Last Sync</th>
@@ -31,7 +32,7 @@
                             </tr>
                         </thead>
                         <tbody id="cameras-table-body">
-                            <tr><td colspan="7" style="text-align:center;color:var(--hk-text-muted);padding:30px;" th:text="#{cameras.loading}">Loading...</td></tr>
+                            <tr><td colspan="8" style="text-align:center;color:var(--hk-text-muted);padding:30px;" th:text="#{cameras.loading}">Loading...</td></tr>
                         </tbody>
                     </table>
                 </div>
@@ -183,6 +184,16 @@
                                 <input type="text" class="form-control" id="cam-location">
                             </div>
                         </div>
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label" th:text="#{cameras.form.direction}">Camera Role</label>
+                        <select class="form-control" id="cam-direction-role">
+                            <option value="AUTO" th:text="#{cameras.form.directionAuto}">Automatic (alternates check-in / check-out)</option>
+                            <option value="CHECK_IN" th:text="#{cameras.form.directionIn}">Check-in (entrance)</option>
+                            <option value="CHECK_OUT" th:text="#{cameras.form.directionOut}">Check-out (exit)</option>
+                        </select>
+                        <small style="display:block;margin-top:4px;color:var(--hk-text-muted);font-size:12px;"
+                               th:text="#{cameras.form.directionHint}">Set one camera to Check-in and the other to Check-out.</small>
                     </div>
                     <div class="row">
                         <div class="col-4">

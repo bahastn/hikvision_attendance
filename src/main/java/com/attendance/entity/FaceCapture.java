@@ -100,6 +100,14 @@ public class FaceCapture {
     @Enumerated(EnumType.STRING)
     private ReviewStatus reviewStatus;
 
+    /**
+     * What this capture did to the matched employee's attendance: {@code CHECK_IN},
+     * {@code CHECK_OUT} or {@code DUPLICATE}. Null for unrecognised faces, captures still waiting
+     * for review, and rows stored before this link existed.
+     */
+    @Column(name = "attendance_action", length = 20)
+    private String attendanceAction;
+
     @Column(name = "captured_at", nullable = false)
     private LocalDateTime capturedAt;
 

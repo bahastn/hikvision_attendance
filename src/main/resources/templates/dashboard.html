@@ -4,294 +4,237 @@
 <body>
 <div th:fragment="sidebar">
 
-    <!-- Row 1: Attendance Stats Cards -->
-    <div class="stats-grid">
-        <div class="stat-card">
-            <div class="stat-icon blue"><i class="fas fa-users"></i></div>
-            <div class="stat-info">
-                <h3 id="stat-total-employees">0</h3>
-                <p th:text="#{dashboard.totalEmployees}">Total Employees</p>
+    <!-- Draggable widget stylesheet -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/gridstack.js/10.3.1/gridstack.min.css">
+
+    <!-- ============ Attendance by group ============
+         One row of compact status tiles per employee group (group 1 first), then an "All groups"
+         totals row. Rows are rendered by dashboard.js from GET /api/dashboard/groups.
+         Each tile links to /reports?group=<key>&status=<status>&auto=1. -->
+    <section class="dash-groups" aria-labelledby="dash-groups-title">
+        <h2 class="dash-groups-title" id="dash-groups-title">
+            <i class="fas fa-layer-group"></i>
+            <span th:text="#{dashboard.byGroup}">Attendance by group</span>
+            <span class="dash-groups-date" id="dash-groups-date"></span>
+        </h2>
+        <div class="dash-group-rows" id="dash-group-rows" aria-live="polite">
+            <div class="dg-placeholder">
+                <i class="fas fa-spinner fa-spin"></i>
+                <span th:text="#{common.loading}">Loading...</span>
             </div>
         </div>
-        <div class="stat-card">
-            <div class="stat-icon green"><i class="fas fa-check-circle"></i></div>
-            <div class="stat-info">
-                <h3 id="stat-present">0</h3>
-                <p th:text="#{dashboard.presentToday}">Present Today</p>
-            </div>
-        </div>
-        <div class="stat-card">
-            <div class="stat-icon orange"><i class="fas fa-clock"></i></div>
-            <div class="stat-info">
-                <h3 id="stat-late">0</h3>
-                <p th:text="#{dashboard.lateArrivals}">Late Arrivals</p>
-            </div>
-        </div>
-        <div class="stat-card">
-            <div class="stat-icon red"><i class="fas fa-user-times"></i></div>
-            <div class="stat-info">
-                <h3 id="stat-absent">0</h3>
-                <p th:text="#{dashboard.absent}">Absent</p>
-            </div>
-        </div>
+    </section>
+
+    <!-- ============ Toolbar ============ -->
+    <div class="dash-toolbar">
+        <span class="dash-hint"><i class="fas fa-arrows-up-down-left-right"></i> <span th:text="#{dashboard.dragHint}">Drag a widget by its handle to rearrange</span></span>
+        <button type="button" class="btn btn-sm btn-secondary" onclick="window.HrDashboard && window.HrDashboard.resetLayout()">
+            <i class="fas fa-rotate-left"></i> <span th:text="#{dashboard.resetLayout}">Reset Layout</span>
+        </button>
     </div>
 
-    <!-- Row 2: Real-time Attendance (full width) -->
-    <div class="row">
-        <!-- Real-time attendance: employee photo + captured face + info, green (on time) / orange (late) -->
-        <div class="col-12">
-            <div class="card" style="height:100%;">
-                <div class="card-header">
-                    <span class="card-title"><i class="fas fa-user-check icon-spacing"></i><span th:text="#{dashboard.realtimeAttendance}">Real-time Attendance</span></span>
-                </div>
-                <div class="card-body" style="padding:0;">
-                    <div id="realtime-attendance" class="rt-attendance-list" style="height:420px;">
-                        <div style="padding:20px;text-align:center;color:var(--hk-text-muted);" th:text="#{liveView.waitingDetections}">Waiting for detections...</div>
+    <!-- ============ Draggable widgets ============ -->
+    <div class="grid-stack" id="dash-grid">
+
+        <!-- Attendance Overview -->
+<!--        <div class="grid-stack-item" gs-id="attendance-overview" gs-x="0" gs-y="0" gs-w="5" gs-h="5">-->
+<!--            <div class="grid-stack-item-content">-->
+<!--                <div class="card dash-widget">-->
+<!--                    <div class="card-header">-->
+<!--                        <span class="card-title">-->
+<!--                            <span class="drag-handle"><i class="fas fa-grip-vertical"></i></span>-->
+<!--                            <span th:text="#{dashboard.attendanceOverview}">Attendance Overview</span>-->
+<!--                        </span>-->
+<!--                        <span class="widget-filters">-->
+<!--                            <select class="form-control" id="dash-series-period">-->
+<!--                                <option value="week" th:text="#{dashboard.thisWeek}">This Week</option>-->
+<!--                                <option value="month" th:text="#{dashboard.thisMonth}">This Month</option>-->
+<!--                            </select>-->
+<!--                        </span>-->
+<!--                    </div>-->
+<!--                    <div class="card-body">-->
+<!--                        <div class="chart-wrap"><canvas id="chart-attendance-overview"></canvas></div>-->
+<!--                    </div>-->
+<!--                </div>-->
+<!--            </div>-->
+<!--        </div>-->
+
+
+        <!-- Department Attendance -->
+        <div class="grid-stack-item" gs-id="department-attendance" gs-x="0" gs-y="5" gs-w="3" gs-h="5">
+            <div class="grid-stack-item-content">
+                <div class="card dash-widget">
+                    <div class="card-header">
+                        <span class="card-title">
+                            <span class="drag-handle"><i class="fas fa-grip-vertical"></i></span>
+                            <span th:text="#{dashboard.departmentAttendance}">Department Attendance</span>
+                        </span>
+                    </div>
+                    <div class="card-body">
+                        <div class="chart-wrap"><canvas id="chart-department"></canvas></div>
                     </div>
                 </div>
             </div>
         </div>
-    </div>
 
-    <!-- Row 3: Attendance Summary + Quick Stats -->
-    <div class="row">
-        <!-- Attendance Rate Ring -->
-        <div class="col-4">
-            <div class="card">
-                <div class="card-header">
-                    <span class="card-title"><i class="fas fa-chart-pie icon-spacing"></i><span th:text="#{dashboard.attendanceRate}">Attendance Rate</span></span>
+        <!-- Leave Overview -->
+        <div class="grid-stack-item" gs-id="leave-overview" gs-x="9" gs-y="5" gs-w="3" gs-h="5">
+            <div class="grid-stack-item-content">
+                <div class="card dash-widget">
+                    <div class="card-header">
+                        <span class="card-title">
+                            <span class="drag-handle"><i class="fas fa-grip-vertical"></i></span>
+                            <span th:text="#{dashboard.leaveOverview}">Leave Overview</span>
+                        </span>
+                        <span class="widget-filters">
+                            <select class="form-control" id="dash-leave-period">
+                                <option value="week" th:text="#{dashboard.thisWeek}">This Week</option>
+                                <option value="month" th:text="#{dashboard.thisMonth}">This Month</option>
+                            </select>
+                        </span>
+                    </div>
+                    <div class="card-body">
+                        <div class="chart-wrap"><canvas id="chart-leave"></canvas></div>
+                        <div class="dash-empty" id="leave-empty" style="display:none;">
+                            <i class="fas fa-plane-departure"></i>
+                            <span th:text="#{dashboard.noApprovedLeaves}">No Approved Leaves</span>
+                        </div>
+                    </div>
                 </div>
-                <div class="card-body">
-                    <div class="progress-ring-container">
-                        <div>
-                            <div class="progress-ring">
-                                <svg viewBox="0 0 120 120">
-                                    <circle class="ring-bg" cx="60" cy="60" r="52"></circle>
-                                    <circle class="ring-fill" id="attendance-ring" cx="60" cy="60" r="52"
-                                            stroke-dasharray="326.7" stroke-dashoffset="326.7"></circle>
-                                </svg>
-                                <div class="ring-text" id="attendance-rate-text">0%</div>
+            </div>
+        </div>
+        <!-- HR Quick Access -->
+        <div class="grid-stack-item" gs-id="hr-quick-access" gs-x="5" gs-y="0" gs-w="3" gs-h="5">
+            <div class="grid-stack-item-content">
+                <div class="card dash-widget">
+                    <div class="card-header">
+                        <span class="card-title">
+                            <span class="drag-handle"><i class="fas fa-grip-vertical"></i></span>
+                            <i class="fas fa-bolt"></i>&nbsp;<span th:text="#{dashboard.hrQuickAccess}">HR Quick Access</span>
+                        </span>
+                    </div>
+                    <div class="card-body">
+                        <div class="quick-access-grid">
+                            <a class="quick-access-btn" href="/employees"><i class="fas fa-users"></i><span th:text="#{dashboard.employees}">Employees</span></a>
+                            <a class="quick-access-btn" href="/leaves"><i class="fas fa-calendar-check"></i><span th:text="#{dashboard.approvals}">Approvals</span></a>
+                            <a class="quick-access-btn" href="/attendance"><i class="fas fa-fingerprint"></i><span th:text="#{dashboard.punches}">Punches</span></a>
+                            <a class="quick-access-btn" href="/reports"><i class="fas fa-file-lines"></i><span th:text="#{dashboard.reports}">Reports</span></a>
+                            <a class="quick-access-btn" href="/employees"><i class="fas fa-user-minus"></i><span th:text="#{dashboard.resignedEmployees}">Resigned Employees</span></a>
+                            <a class="quick-access-btn" href="/users"><i class="fas fa-user-gear"></i><span th:text="#{dashboard.userLists}">User Lists</span></a>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <!-- Top Late Arrivals Today -->
+        <div class="grid-stack-item" gs-id="top-late-arrivals" gs-x="0" gs-y="10" gs-w="3" gs-h="5">
+            <div class="grid-stack-item-content">
+                <div class="card dash-widget">
+                    <div class="card-header">
+                        <span class="card-title">
+                            <span class="drag-handle"><i class="fas fa-grip-vertical"></i></span>
+                            <i class="fas fa-user-clock"></i>&nbsp;<span th:text="#{dashboard.topLateArrivals}">Top Late Arrivals Today</span>
+                        </span>
+                    </div>
+                    <div class="card-body">
+                        <div class="dash-list" id="top-late-list">
+                            <div class="dash-empty success">
+                                <i class="fas fa-circle-check"></i>
+                                <span th:text="#{dashboard.noLateArrivals}">No late arrivals today!</span>
                             </div>
-                            <div class="ring-label" th:text="#{dashboard.presentToday}">Present Today</div>
                         </div>
-                    </div>
-                    <div style="margin-top:20px;">
-                        <div class="mini-stat-row">
-                            <span class="mini-stat-label">
-                                <i class="fas fa-sign-in-alt" style="color: var(--hk-success);"></i>
-                                <span th:text="#{dashboard.checkedIn}">Checked In</span>
-                            </span>
-                            <span class="mini-stat-value success" id="stat-checked-in">0</span>
-                        </div>
-                        <div class="mini-stat-row">
-                            <span class="mini-stat-label">
-                                <i class="fas fa-sign-out-alt" style="color: var(--hk-info);"></i>
-                                <span th:text="#{dashboard.checkedOut}">Checked Out</span>
-                            </span>
-                            <span class="mini-stat-value info" id="stat-checked-out">0</span>
-                        </div>
-                        <div class="mini-stat-row">
-                            <span class="mini-stat-label">
-                                <i class="fas fa-clock" style="color: var(--hk-warning);"></i>
-                                <span th:text="#{dashboard.onTime}">On Time</span>
-                            </span>
-                            <span class="mini-stat-value" id="stat-on-time">0</span>
-                        </div>
-                        <div class="mini-stat-row">
-                            <span class="mini-stat-label">
-                                <i class="fas fa-business-time" style="color: var(--hk-info);"></i>
-                                <span th:text="#{dashboard.avgWorkHours}">Avg Work Hours</span>
-                            </span>
-                            <span class="mini-stat-value info" id="stat-avg-hours">-</span>
-                        </div>
+                        <a class="view-all-link" href="/attendance" th:text="#{dashboard.viewAllLateArrivals}">View All Late Arrivals &rarr;</a>
                     </div>
                 </div>
             </div>
         </div>
 
-        <!-- Today's Attendance Summary Bar -->
-        <div class="col-8">
-            <div class="card">
-                <div class="card-header">
-                    <span class="card-title"><i class="fas fa-chart-bar icon-spacing"></i><span th:text="#{dashboard.summary}">Daily Summary</span></span>
-                    <span style="font-size:12px;color:var(--hk-text-muted);" th:text="${todayDate}"></span>
-                </div>
-                <div class="card-body">
-                    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:15px;">
-                        <div>
-                            <div style="font-size:28px;font-weight:700;color:var(--hk-text);" id="summary-total">0</div>
-                            <div style="font-size:13px;color:var(--hk-text-muted);" th:text="#{dashboard.totalRecords}">Total Records</div>
-                        </div>
-                        <div style="text-align:center;">
-                            <div style="font-size:28px;font-weight:700;color:var(--hk-success);" id="summary-present-pct">0%</div>
-                            <div style="font-size:13px;color:var(--hk-text-muted);" th:text="#{dashboard.presentToday}">Present Today</div>
-                        </div>
-                        <div style="text-align:center;">
-                            <div style="font-size:28px;font-weight:700;color:var(--hk-warning);" id="summary-late-pct">0%</div>
-                            <div style="font-size:13px;color:var(--hk-text-muted);" th:text="#{dashboard.lateArrivals}">Late Arrivals</div>
-                        </div>
-                        <div style="text-align:center;">
-                            <div style="font-size:28px;font-weight:700;color:var(--hk-accent);" id="summary-absent-pct">0%</div>
-                            <div style="font-size:13px;color:var(--hk-text-muted);" th:text="#{dashboard.absent}">Absent</div>
-                        </div>
-                    </div>
 
-                    <!-- Visual summary bar -->
-                    <div class="attendance-summary-bar">
-                        <div class="summary-segment present" id="bar-present" style="width:0%"></div>
-                        <div class="summary-segment late" id="bar-late" style="width:0%"></div>
-                        <div class="summary-segment absent" id="bar-absent" style="width:0%"></div>
+        <!-- HR Overview -->
+        <div class="grid-stack-item" gs-id="hr-overview" gs-x="6" gs-y="10" gs-w="6" gs-h="6">
+            <div class="grid-stack-item-content">
+                <div class="card dash-widget">
+                    <div class="card-header">
+                        <span class="card-title">
+                            <span class="drag-handle"><i class="fas fa-grip-vertical"></i></span>
+                            <span th:text="#{dashboard.hrOverview}">HR Overview</span>
+                        </span>
                     </div>
-
-                    <div class="attendance-legend">
-                        <div class="legend-item">
-                            <div class="legend-dot present"></div>
-                            <span th:text="#{dashboard.presentToday}">Present Today</span>
-                            <strong id="legend-present-count">0</strong>
-                        </div>
-                        <div class="legend-item">
-                            <div class="legend-dot late"></div>
-                            <span th:text="#{dashboard.lateArrivals}">Late Arrivals</span>
-                            <strong id="legend-late-count">0</strong>
-                        </div>
-                        <div class="legend-item">
-                            <div class="legend-dot absent"></div>
-                            <span th:text="#{dashboard.absent}">Absent</span>
-                            <strong id="legend-absent-count">0</strong>
-                        </div>
-                    </div>
-                </div>
-            </div>
-
-            <!-- Camera Status Card (below summary) -->
-            <div class="card" style="margin-top:20px;">
-                <div class="card-header">
-                    <span class="card-title"><i class="fas fa-camera icon-spacing"></i><span th:text="#{dashboard.cameraStatus}">Camera Status</span></span>
-                </div>
-                <div class="card-body">
-                    <div style="display:flex;justify-content:space-between;align-items:center;">
-                        <div style="display:flex;align-items:center;gap:15px;">
-                            <div>
-                                <div style="font-size:14px;font-weight:500;color:var(--hk-text);" th:text="#{dashboard.camera1}">Camera 1</div>
-                                <div style="font-size:12px;color:var(--hk-text-muted);margin-top:4px;">
-                                    <span th:text="#{dashboard.lastSync}">Last Sync</span>:
-                                    <span id="last-sync-time" th:text="#{dashboard.justNow}">Just now</span>
+                    <div class="card-body">
+                        <div class="doc-expiry-grid">
+                            <div class="doc-expiry-card">
+                                <div class="de-title" th:text="#{dashboard.docExpiryToday}">Document Expiry (Today)</div>
+                                <div class="de-row">
+                                    <i class="fas fa-id-card de-icon"></i>
+                                    <span class="de-count" id="doc-expiry-today">0</span>
+                                    <a class="de-link" href="#" th:text="#{dashboard.viewDetails}">View Details</a>
+                                </div>
+                            </div>
+                            <div class="doc-expiry-card">
+                                <div class="de-title" th:text="#{dashboard.docExpiryWeek}">Document Expiry (This Week)</div>
+                                <div class="de-row">
+                                    <i class="fas fa-id-card de-icon"></i>
+                                    <span class="de-count" id="doc-expiry-week">0</span>
+                                    <a class="de-link" href="#" th:text="#{dashboard.viewDetails}">View Details</a>
+                                </div>
+                            </div>
+                            <div class="doc-expiry-card">
+                                <div class="de-title" th:text="#{dashboard.docExpiryMonth}">Document Expiry (This Month)</div>
+                                <div class="de-row">
+                                    <i class="fas fa-id-card de-icon"></i>
+                                    <span class="de-count" id="doc-expiry-month">0</span>
+                                    <a class="de-link" href="#" th:text="#{dashboard.viewDetails}">View Details</a>
                                 </div>
                             </div>
                         </div>
-                        <span class="badge badge-present" style="font-size:13px;padding:6px 14px;" th:text="#{dashboard.online}">Online</span>
-                    </div>
-                </div>
-            </div>
-        </div>
-    </div>
-
-    <!-- Row 3: Sync Status Widgets -->
-    <div class="row" style="margin-bottom:20px;">
-        <div class="col-4">
-            <div class="card">
-                <div class="card-header">
-                    <span class="card-title"><i class="fas fa-user-check icon-spacing"></i><span>Face Matches</span></span>
-                    <a href="/face-matches" class="btn btn-sm btn-secondary">View All</a>
-                </div>
-                <div class="card-body">
-                    <div style="display:flex;justify-content:space-around;text-align:center;">
-                        <div>
-                            <div style="font-size:32px;font-weight:700;color:var(--hk-primary);" id="widget-new-matches">0</div>
-                            <div style="font-size:12px;color:var(--hk-text-muted);">New Matches</div>
+                        <div class="hr-overview-split">
+                            <div>
+                                <h4 th:text="#{dashboard.upcomingBirthdays}">Upcoming Birthdays</h4>
+                                <div id="upcoming-birthdays">
+                                    <div class="dash-empty"><i class="fas fa-cake-candles"></i><span th:text="#{dashboard.noBirthdays}">No upcoming birthdays</span></div>
+                                </div>
+                            </div>
+                            <div>
+                                <h4 th:text="#{dashboard.aiInsights}">AI Insights &amp; Recommendations</h4>
+                                <div id="ai-insights">
+                                    <div class="dash-empty"><i class="fas fa-robot"></i><span th:text="#{dashboard.noInsights}">No insights available</span></div>
+                                </div>
+                            </div>
                         </div>
-                        <div>
-                            <div style="font-size:32px;font-weight:700;color:var(--hk-success);" id="widget-24h-matches">0</div>
-                            <div style="font-size:12px;color:var(--hk-text-muted);">Last 24h</div>
-                        </div>
-                    </div>
-                </div>
-            </div>
-        </div>
-        <div class="col-4">
-            <div class="card">
-                <div class="card-header">
-                    <span class="card-title"><i class="fas fa-sync-alt icon-spacing"></i><span>Sync Status</span></span>
-                    <a href="/camera-sync" class="btn btn-sm btn-secondary">Manage</a>
-                </div>
-                <div class="card-body">
-                    <div style="display:flex;justify-content:space-around;text-align:center;">
-                        <div>
-                            <div style="font-size:32px;font-weight:700;color:var(--hk-warning);" id="widget-pending-sync">0</div>
-                            <div style="font-size:12px;color:var(--hk-text-muted);">Pending Sync</div>
-                        </div>
-                        <div>
-                            <div style="font-size:32px;font-weight:700;color:var(--hk-success);" id="widget-synced">0</div>
-                            <div style="font-size:12px;color:var(--hk-text-muted);">Synced</div>
-                        </div>
-                    </div>
-                </div>
-            </div>
-        </div>
-        <div class="col-4">
-            <div class="card">
-                <div class="card-header">
-                    <span class="card-title"><i class="fas fa-history icon-spacing"></i><span>Recent Syncs</span></span>
-                </div>
-                <div class="card-body" style="padding:0;max-height:120px;overflow-y:auto;">
-                    <div id="recent-sync-batches" style="padding:10px;">
-                        <div style="text-align:center;color:var(--hk-text-muted);font-size:12px;">No recent syncs</div>
-                    </div>
-                </div>
-            </div>
-        </div>
-    </div>
-
-    <!-- Row 4: On Leave + Recent Detections -->
-    <div class="row">
-        <!-- On Leave Now -->
-        <div class="col-4">
-            <div class="card">
-                <div class="card-header">
-                    <span class="card-title"><i class="fas fa-user-clock icon-spacing"></i><span th:text="#{dashboard.onLeaveNow}">On Leave Now</span></span>
-                    <a href="/leaves" class="btn btn-sm btn-secondary">
-                        <span th:text="#{dashboard.viewAll}">View All</span>
-                    </a>
-                </div>
-                <div class="card-body" style="padding:0;max-height:400px;overflow-y:auto;">
-                    <div id="on-leave-list">
-                        <div style="padding:20px;text-align:center;color:var(--hk-text-muted);" th:text="#{dashboard.noOneOnLeave}">No employees on leave</div>
                     </div>
                 </div>
             </div>
         </div>
 
-        <!-- Recent Detections -->
-        <div class="col-8">
-            <div class="card">
-                <div class="card-header">
-                    <span class="card-title"><i class="fas fa-list icon-spacing"></i><span th:text="#{dashboard.recentDetections}">Recent Detections</span></span>
-                    <a href="/attendance" class="btn btn-sm btn-secondary">
-                        <span th:text="#{dashboard.viewAll}">View All</span> <i class="fas fa-arrow-right" style="margin-left:4px;"></i>
-                    </a>
-                </div>
-                <div class="card-body" style="padding:0;">
-                    <table class="data-table">
-                        <thead>
-                            <tr>
-                                <th th:text="#{table.face}">Face</th>
-                                <th th:text="#{table.id}">ID</th>
-                                <th th:text="#{table.name}">Name</th>
-                                <th th:text="#{table.department}">Department</th>
-                                <th th:text="#{table.checkIn}">Check In</th>
-                                <th th:text="#{table.checkOut}">Check Out</th>
-                                <th th:text="#{table.status}">Status</th>
-                                <th th:text="#{table.matchPercent}">Match %</th>
-                            </tr>
-                        </thead>
-                        <tbody id="recent-detections-body">
-                            <tr><td colspan="8" style="text-align:center;color:var(--hk-text-muted);padding:30px;" th:text="#{dashboard.waitingDetections}">Waiting for detections...</td></tr>
-                        </tbody>
-                    </table>
-                </div>
-            </div>
-        </div>
     </div>
+
+    <!-- Widget + chart libraries and dashboard logic. These MUST live inside the fragment div:
+         layout.html renders only this fragment, so anything placed after it is discarded. -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/gridstack.js/10.3.1/gridstack-all.min.js"></script>
+    <!-- Page-local labels for the group rows (must be defined before dashboard.js runs). -->
+    <script th:inline="javascript">
+        window.dashGroupI18n = {
+            byGroup: /*[[#{dashboard.byGroup}]]*/ 'Attendance by group',
+            noGroup: /*[[#{dashboard.noGroup}]]*/ 'No group',
+            allGroups: /*[[#{dashboard.allGroups}]]*/ 'All groups',
+            groupReport: /*[[#{dashboard.groupReport}]]*/ 'Group report',
+            shift: /*[[#{dashboard.shift}]]*/ 'Shift',
+            employeesShort: /*[[#{dashboard.employeesShort}]]*/ 'employees',
+            ofTotal: /*[[#{dashboard.ofTotal}]]*/ 'of total',
+            noData: /*[[#{dashboard.noData}]]*/ 'No data',
+            labels: {
+                total: /*[[#{dashboard.totalEmployees}]]*/ 'Total Employees',
+                present: /*[[#{dashboard.presentToday}]]*/ 'Present Today',
+                inwork: /*[[#{dashboard.inWorkNow}]]*/ 'In Work Now',
+                checkedout: /*[[#{dashboard.checkedOutToday}]]*/ 'Checked Out',
+                late: /*[[#{dashboard.lateArrivals}]]*/ 'Late Arrivals',
+                absent: /*[[#{dashboard.absentToday}]]*/ 'Absent Today',
+                onleave: /*[[#{dashboard.onLeave}]]*/ 'On Leave'
+            }
+        };
+    </script>
+    <script th:src="@{/js/dashboard.js}"></script>
 </div>
 </body>
 </html>

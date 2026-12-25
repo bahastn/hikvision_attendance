@@ -188,6 +188,30 @@ public final class FaceMatcher {
         return Band.NO_MATCH;
     }
 
+    /**
+     * Convenience ranking over a simple one-vector-per-employee gallery: returns the employee whose
+     * stored vector has the highest cosine similarity to the probe. Empty when the probe or gallery is
+     * empty, or when no gallery entry has a usable vector. The returned {@link Candidate} carries the
+     * employee id and score; {@code bestSampleId} is null (this gallery has no per-sample ids).
+     */
+    public static Optional<Candidate> bestMatch(float[] probe, Map<Long, float[]> gallery) {
+        if (probe == null || probe.length == 0 || gallery == null || gallery.isEmpty()) {
+            return Optional.empty();
+        }
+        Candidate best = null;
+        for (Map.Entry<Long, float[]> entry : gallery.entrySet()) {
+            float[] vector = entry.getValue();
+            if (vector == null || vector.length != probe.length) {
+                continue;
+            }
+            double score = cosine(probe, vector);
+            if (best == null || score > best.score()) {
+                best = new Candidate(entry.getKey(), score, null);
+            }
+        }
+        return Optional.ofNullable(best);
+    }
+
     /** Highest similarity between a vector and any of the given samples (0 when none). */
     public static double maxSimilarity(float[] vector, List<Sample> samples) {
         double best = 0.0;

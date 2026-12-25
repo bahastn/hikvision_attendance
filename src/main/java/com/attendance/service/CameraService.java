@@ -49,6 +49,7 @@ public class CameraService {
                 .websocketPort(dto.getWebsocketPort())
                 .rtspPort(dto.getRtspPort())
                 .location(dto.getLocation())
+                .directionRole(parseDirection(dto.getDirectionRole()))
                 .isActive(true)
                 .isConnected(false)
                 .build();
@@ -86,7 +87,22 @@ public class CameraService {
         camera.setRtspPort(dto.getRtspPort());
         camera.setLocation(dto.getLocation());
         camera.setIsActive(dto.getIsActive());
+        if (dto.getDirectionRole() != null) {
+            camera.setDirectionRole(parseDirection(dto.getDirectionRole()));
+        }
         return toDTO(cameraRepository.save(camera));
+    }
+
+    /** Parse a camera direction role from the DTO, defaulting to AUTO for null/blank/unknown values. */
+    private static CameraConfig.CameraDirection parseDirection(String value) {
+        if (value == null || value.isBlank()) {
+            return CameraConfig.CameraDirection.AUTO;
+        }
+        try {
+            return CameraConfig.CameraDirection.valueOf(value.trim().toUpperCase());
+        } catch (IllegalArgumentException ex) {
+            return CameraConfig.CameraDirection.AUTO;
+        }
     }
 
     @Transactional
@@ -121,11 +137,13 @@ public class CameraService {
 
         // Real ISAPI connection test (digest auth against the camera)
         boolean connected = isapiClient.testIsapiConnection(camera);
-        camera.setIsConnected(connected);
+        // Targeted updates: the test can take a while, and saving the whole camera afterwards
+        // would undo an edit made meanwhile.
         if (connected) {
-            camera.setLastSync(LocalDateTime.now());
+            cameraRepository.updateConnection(id, true, LocalDateTime.now());
+        } else {
+            cameraRepository.markDisconnected(id);
         }
-        cameraRepository.save(camera);
         return connected;
     }
 
@@ -143,7 +161,10 @@ public class CameraService {
                 .isActive(camera.getIsActive())
                 .isConnected(camera.getIsConnected())
                 .location(camera.getLocation())
-                .lastSync(camera.getLastSync() != null ? 
+                .directionRole(camera.getDirectionRole() != null
+                        ? camera.getDirectionRole().name()
+                        : CameraConfig.CameraDirection.AUTO.name())
+                .lastSync(camera.getLastSync() != null ?
                     camera.getLastSync().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")) : null)
                 .build();
     }

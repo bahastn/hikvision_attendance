@@ -31,7 +31,10 @@ const SecurityAdmin = (() => {
     }
 
     function toast(message, type) {
-        if (window.app && app.showToast) app.showToast(message, type);
+        // Never fail silently: without the app toast, fall back to a plain alert for errors.
+        const host = window.app || (typeof app !== 'undefined' ? app : null);
+        if (host && host.showToast) host.showToast(message, type);
+        else if (type === 'error') alert(message);
     }
 
     function formatDate(value) {

@@ -1,5 +1,6 @@
 package com.attendance.service;
 
+import com.attendance.dto.AttendanceDTO;
 import com.attendance.dto.FaceEvent;
 import com.attendance.entity.CameraConfig;
 import com.attendance.entity.Employee;
@@ -50,12 +51,11 @@ public class FaceEventProcessor {
     private final FaceCaptureService faceCaptureService;
     private final InsightFaceService insightFaceService;
     private final FaceLearningService faceLearningService;
+    private final RecognitionSettingsService recognitionSettings;
 
     @Value("${attendance.face-storage-dir:faces}")
     private String faceStorageDir;
 
-    @Value("${attendance.similarity.threshold:80}")
-    private double similarityThreshold;
 
     @Value("${attendance.camera.cooldown-seconds:60}")
     private long cooldownSeconds;
@@ -68,7 +68,42 @@ public class FaceEventProcessor {
      */
     private final Map<String, Instant> lastAcceptedByPerson = new ConcurrentHashMap<>();
 
-    public void process(CameraConfig camera, FaceEvent event, byte[] picture) {
+    /** What the last accepted event of a person (same key as the cooldown) did, and when it happened. */
+    private record Remembered(Instant at, Outcome outcome) {
+    }
+
+    private final Map<String, Remembered> lastOutcomeByPerson = new ConcurrentHashMap<>();
+
+    /** Serialises attendance updates per employee (see {@link #recordAttendance}). */
+    private final Map<Long, Object> employeeLocks = new ConcurrentHashMap<>();
+
+    /** Attendance actions an event can end in (stored on the match / capture that produced it). */
+    public static final String ACTION_CHECK_IN = "CHECK_IN";
+    public static final String ACTION_CHECK_OUT = "CHECK_OUT";
+    public static final String ACTION_DUPLICATE = "DUPLICATE";
+    public static final String ACTION_PENDING_REVIEW = "PENDING_REVIEW";
+    public static final String ACTION_LOW_SIMILARITY = "LOW_SIMILARITY";
+    public static final String ACTION_NOT_RECOGNIZED = "NOT_RECOGNIZED";
+    /** A reviewer rejected the capture this event was held for. */
+    public static final String ACTION_REJECTED = "REJECTED";
+
+    /**
+     * What one camera event did: the attendance {@code action} (one of the {@code ACTION_*}
+     * constants), the employee it was attributed to and the attendance record it touched (both
+     * null when there is none). Lets the caller link the stored camera event to the check-in or
+     * check-out it produced.
+     */
+    public record Outcome(String action, Long employeeDbId, Long attendanceRecordId) {
+        static Outcome of(String action) {
+            return new Outcome(action, null, null);
+        }
+
+        static Outcome of(String action, Employee employee) {
+            return new Outcome(action, employee != null ? employee.getId() : null, null);
+        }
+    }
+
+    public Outcome process(CameraConfig camera, FaceEvent event, byte[] picture) {
         String identifier = event.getEmployeeNo() != null && !event.getEmployeeNo().isBlank()
                 ? event.getEmployeeNo().trim()
                 : (event.getPid() != null && !event.getPid().isBlank()
@@ -82,18 +117,33 @@ public class FaceEventProcessor {
         if (last != null && Math.abs(Duration.between(last, now).getSeconds()) < cooldownSeconds) {
             log.debug("Cooldown: skipping {} on {} (seen {}s apart)", identifier,
                     camera.getIpAddress(), Math.abs(Duration.between(last, now).getSeconds()));
-            return;
+            // The same sighting delivered twice (event stream and match history, or a retry):
+            // answer with what it did the first time, so the stored event is labelled correctly.
+            Remembered remembered = lastOutcomeByPerson.get(cooldownKey);
+            if (remembered != null && Math.abs(Duration.between(remembered.at(), now).toMillis()) <= 2000) {
+                return remembered.outcome();
+            }
+            // Not processed again, but the picture is still kept: the Camera Photos page shows every
+            // face the camera sent (all unknown faces of a camera share one cooldown slot, so without
+            // this only one unknown face per minute would be kept).
+            boolean trusted = !"unknown".equals(identifier) && (event.getSimilarity() == null
+                    || event.getSimilarity() >= recognitionSettings.getSimilarityThreshold());
+            archiveSkipped(camera, event, picture, trusted);
+            return Outcome.of(ACTION_DUPLICATE);
         }
 
         Optional<Employee> employeeOpt = resolveEmployee(camera, event);
 
         // Low-similarity recognition of a known face: skip without consuming the
         // cooldown slot, so a better capture a second later still gets through.
+        double similarityThreshold = recognitionSettings.getSimilarityThreshold();
         if (employeeOpt.isPresent() && event.getSimilarity() != null
                 && event.getSimilarity() < similarityThreshold) {
             log.info("Skipping low-similarity detection for {} ({}% < {}%)",
                     employeeOpt.get().getEmployeeId(), event.getSimilarity(), similarityThreshold);
-            return;
+            // Too uncertain to say who it is: kept in the Camera Photos archive as an unknown face.
+            archiveSkipped(camera, event, picture, false);
+            return Outcome.of(ACTION_LOW_SIMILARITY, employeeOpt.get());
         }
 
         // Resolve the JPEG once: from the stream part, or by downloading the URL the
@@ -106,25 +156,86 @@ public class FaceEventProcessor {
         if (employeeOpt.isPresent()) {
             Employee employee = employeeOpt.get();
             lastAcceptedByPerson.put(cooldownKey, now);
-            if (insightFaceService.isEnabled() && pictureBytes != null && pictureBytes.length > 0
-                    && holdForReview(camera, event, employee, pictureBytes)) {
-                return;
+            try {
+                if (insightFaceService.isEnabled() && pictureBytes != null && pictureBytes.length > 0
+                        && holdForReview(camera, event, employee, pictureBytes)) {
+                    return Outcome.of(ACTION_PENDING_REVIEW, employee);
+                }
+                // Attendance first, so the capture can say whether it was a check-in or a check-out.
+                Outcome outcome = recordAttendance(camera, event, employee, pictureBytes, event.getSimilarity(), "CAMERA");
+                lastOutcomeByPerson.put(cooldownKey, new Remembered(now, outcome));
+                recordCaptureQuietly(camera, event, pictureBytes, employee, outcome.action());
+                return outcome;
+            } catch (RuntimeException e) {
+                // Nothing was recorded: free the cooldown slot so the retry of this event is not
+                // mistaken for a repeat sighting and dropped.
+                restoreCooldown(cooldownKey, last, now);
+                throw e;
             }
-            faceCaptureService.recordCapture(camera, event, pictureBytes, employee);
-            recordAttendance(camera, event, employee, pictureBytes, event.getSimilarity(), "CAMERA");
-            return;
         }
 
         // --- The camera did NOT recognize the face: try the InsightFace fallback layer. ---
         lastAcceptedByPerson.put(cooldownKey, now);
+        try {
+            return processUnrecognized(camera, event, pictureBytes, now);
+        } catch (RuntimeException e) {
+            restoreCooldown(cooldownKey, last, now);
+            throw e;
+        }
+    }
+
+    /**
+     * Store the capture of an event whose attendance is already recorded. A failure here must not
+     * fail the event: its retry would then look like a repeat sighting of the check-in it just made.
+     */
+    private void recordCaptureQuietly(CameraConfig camera, FaceEvent event, byte[] pictureBytes,
+                                      Employee employee, String action) {
+        try {
+            faceCaptureService.recordCapture(camera, event, pictureBytes, employee, action);
+        } catch (RuntimeException e) {
+            log.warn("Could not store the capture of {} on {}: {}", employee.getEmployeeId(),
+                    camera.getIpAddress(), e.getMessage());
+        }
+    }
+
+    /**
+     * Keep the picture of an event that is not processed (see {@link FaceCaptureService#archiveSkipped}).
+     * Never fails the event.
+     */
+    private void archiveSkipped(CameraConfig camera, FaceEvent event, byte[] picture, boolean resolvePerson) {
+        try {
+            // Only a picture that came with the event: no extra download on the event thread.
+            byte[] bytes = picture;
+            if (bytes == null || bytes.length == 0) {
+                return;
+            }
+            Employee employee = resolvePerson ? resolveEmployee(camera, event).orElse(null) : null;
+            faceCaptureService.archiveSkipped(camera, event, bytes, employee);
+        } catch (RuntimeException e) {
+            log.debug("Skipped event picture of {} not archived: {}", camera.getIpAddress(), e.getMessage());
+        }
+    }
+
+    /** Put the cooldown entry back to what it was before a failed attempt stamped it. */
+    private void restoreCooldown(String cooldownKey, Instant previous, Instant stamped) {
+        if (previous != null) {
+            lastAcceptedByPerson.replace(cooldownKey, stamped, previous);
+        } else {
+            lastAcceptedByPerson.remove(cooldownKey, stamped);
+        }
+    }
+
+    /** The camera did not name anyone: ask InsightFace, else keep the capture as an unknown face. */
+    private Outcome processUnrecognized(CameraConfig camera, FaceEvent event, byte[] pictureBytes, Instant now) {
         if (insightFaceService.isEnabled() && pictureBytes != null && pictureBytes.length > 0) {
             InsightFaceService.RecognitionResult result =
                     insightFaceService.recognize(pictureBytes, () -> downloadBackgroundPicture(camera, event));
             if (result.band() == FaceMatcher.Band.HIGH && result.candidate() != null) {
                 // High confidence -> validate and record attendance just like a camera match.
                 Employee employee = result.candidate();
-                faceCaptureService.recordCapture(camera, event, pictureBytes, employee);
-                recordAttendance(camera, event, employee, pictureBytes, result.score() * 100.0, "INSIGHTFACE");
+                Outcome outcome = recordAttendance(camera, event, employee, pictureBytes, result.score() * 100.0, "INSIGHTFACE");
+                lastOutcomeByPerson.put(camera.getId() + ":" + employee.getEmployeeId(), new Remembered(now, outcome));
+                recordCaptureQuietly(camera, event, pictureBytes, employee, outcome.action());
                 // Stamp the cooldown under the identified employee too, so a camera event for the
                 // same person moments later on another ingestion path respects the window.
                 lastAcceptedByPerson.put(camera.getId() + ":" + employee.getEmployeeId(), now);
@@ -132,7 +243,7 @@ public class FaceEventProcessor {
                         employee.getFullName(), String.format("%.3f", result.score()), camera.getIpAddress());
                 // Very confident matches may become new reference samples (off by default).
                 faceLearningService.considerAutoLearn(employee, result);
-                return;
+                return outcome;
             }
             if (result.band() == FaceMatcher.Band.UNCERTAIN && result.candidate() != null) {
                 // Uncertain -> queue for a human to confirm/reject (no attendance yet).
@@ -141,7 +252,7 @@ public class FaceEventProcessor {
                 faceCaptureService.recordUncertainMatch(camera, event, pictureBytes, result.candidate(), result.score(),
                         insightFaceService.describeUncertain(result), "INSIGHTFACE",
                         alternative, alternative != null ? result.runnerUpScore() : null);
-                return;
+                return Outcome.of(ACTION_PENDING_REVIEW, result.candidate());
             }
         }
 
@@ -149,6 +260,7 @@ public class FaceEventProcessor {
         faceCaptureService.recordCapture(camera, event, pictureBytes, null);
         log.info("Face event from {} did not match any employee (id={}, name={})",
                 camera.getIpAddress(), event.getEmployeeNo(), event.getPersonName());
+        return Outcome.of(ACTION_NOT_RECOGNIZED);
     }
 
     /**
@@ -206,21 +318,41 @@ public class FaceEventProcessor {
         }
     }
 
-    /** Persist the event picture and record an attendance detection for the given employee. */
-    private void recordAttendance(CameraConfig camera, FaceEvent event, Employee employee,
-                                  byte[] pictureBytes, Double similarity, String source) {
+    /**
+     * Persist the event picture and record an attendance detection for the given employee. The
+     * camera's role decides the direction (see {@link AttendanceService#resolveDirection}).
+     */
+    private Outcome recordAttendance(CameraConfig camera, FaceEvent event, Employee employee,
+                                     byte[] pictureBytes, Double similarity, String source) {
         String storedImagePath = savePicture(camera, pictureBytes);
         String deviceId = event.getDeviceId() != null ? event.getDeviceId() : camera.getCameraName();
-        String direction = determineDirection(employee.getId(), event.getEventTimeMillis());
-        attendanceService.processDetection(
-                employee.getEmployeeId(),
-                deviceId,
-                similarity,
-                direction,
-                storedImagePath,
-                event.getEventTimeMillis(),
-                source);
-        markConnected(camera);
+        // The caller may have held this camera object for a long time (an open event stream): read
+        // its role fresh so a change made on the Cameras page applies to the very next event.
+        CameraConfig current = cameraRepository.findById(camera.getId()).orElse(camera);
+        String direction;
+        AttendanceDTO dto;
+        // One employee at a time: the entrance and exit camera are processed on different threads,
+        // and deciding the direction and applying it must not interleave for the same person.
+        synchronized (employeeLocks.computeIfAbsent(employee.getId(), id -> new Object())) {
+            direction = attendanceService.resolveDirection(current, employee.getId(), event.getEventTimeMillis());
+            dto = attendanceService.processDetection(
+                    employee.getEmployeeId(),
+                    deviceId,
+                    similarity,
+                    direction,
+                    storedImagePath,
+                    event.getEventTimeMillis(),
+                    source);
+        }
+        try {
+            markConnected(camera);
+        } catch (RuntimeException e) {
+            log.debug("Could not mark {} connected: {}", camera.getIpAddress(), e.getMessage());
+        }
+        String action = dto != null && dto.getAction() != null
+                ? dto.getAction()
+                : ("OUT".equals(direction) ? ACTION_CHECK_OUT : ACTION_CHECK_IN);
+        return new Outcome(action, employee.getId(), dto != null ? dto.getId() : null);
     }
 
     /**
@@ -261,16 +393,6 @@ public class FaceEventProcessor {
                     .findFirst();
         }
         return Optional.empty();
-    }
-
-    /** First accepted detection of the day is a check-IN; a later one is a check-OUT. */
-    private String determineDirection(Long employeeId, Long eventTimeMillis) {
-        // Use the event's own day, so a match replayed after midnight lands on the right day.
-        java.time.LocalDate day = eventTimeMillis != null
-                ? LocalDateTime.ofInstant(Instant.ofEpochMilli(eventTimeMillis), java.time.ZoneId.systemDefault()).toLocalDate()
-                : java.time.LocalDate.now();
-        boolean alreadyCheckedIn = attendanceService.hasOpenCheckIn(employeeId, day);
-        return alreadyCheckedIn ? "OUT" : "IN";
     }
 
     /** Get the event JPEG: the stream part when present, otherwise the camera's picture URL. */
@@ -319,14 +441,14 @@ public class FaceEventProcessor {
         if (!Boolean.TRUE.equals(camera.getIsConnected()) || stale) {
             camera.setIsConnected(true);
             camera.setLastSync(LocalDateTime.now());
-            cameraRepository.save(camera);
+            cameraRepository.updateConnection(camera.getId(), true, camera.getLastSync());
         }
     }
 
     public void markDisconnected(CameraConfig camera) {
         if (Boolean.TRUE.equals(camera.getIsConnected())) {
             camera.setIsConnected(false);
-            cameraRepository.save(camera);
+            cameraRepository.markDisconnected(camera.getId());
         }
     }
 
@@ -335,5 +457,6 @@ public class FaceEventProcessor {
     public void cleanupCooldowns() {
         Instant cutoff = Instant.now().minus(Duration.ofSeconds(Math.max(cooldownSeconds * 10, 3600)));
         lastAcceptedByPerson.values().removeIf(t -> t.isBefore(cutoff));
+        lastOutcomeByPerson.values().removeIf(r -> r.at().isBefore(cutoff));
     }
 }

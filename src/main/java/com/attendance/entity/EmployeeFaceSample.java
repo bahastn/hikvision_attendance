@@ -47,9 +47,40 @@ public class EmployeeFaceSample {
         }
     }
 
+    /**
+     * Which way the head faces in an uploaded photo (the slot the administrator chose). Side and
+     * up/down photos are allowed a larger head turn/tilt than the default sample quality rules.
+     */
+    public enum Pose {
+        FRONT, LEFT, RIGHT, UP, DOWN, OTHER,
+        /**
+         * Upload-only value (never stored): the direction is not known (e.g. several photos picked in
+         * the employee form). The side/up-down limits apply and the photo is stored as FRONT when the
+         * head is roughly straight, otherwise OTHER.
+         */
+        AUTO;
+
+        /** Parse a request value; blank or unknown values mean OTHER. */
+        public static Pose parse(String value) {
+            if (value == null || value.isBlank()) {
+                return OTHER;
+            }
+            try {
+                return Pose.valueOf(value.trim().toUpperCase(java.util.Locale.ROOT));
+            } catch (IllegalArgumentException e) {
+                return OTHER;
+            }
+        }
+    }
+
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
+
+    /** Head direction of the photo; null for enrollment/learned samples and photos added before poses existed. */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "pose", length = 16)
+    private Pose pose;
 
     /** Owning employee's database id. */
     @Column(name = "employee_id", nullable = false)

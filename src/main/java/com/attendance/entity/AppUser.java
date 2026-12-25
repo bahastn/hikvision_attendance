@@ -60,6 +60,14 @@ public class AppUser {
     @Column(name = "credentials_changed_at")
     private LocalDateTime credentialsChangedAt;
 
+    /**
+     * This user's personal dashboard widget layout, stored as a JSON string (gridstack serialized
+     * nodes). Nullable: a null value means "use the default layout". A plain TEXT column (not @Lob)
+     * keeps the H2 PostgreSQL-mode test DDL happy, and ddl-auto=update adds it automatically.
+     */
+    @Column(name = "dashboard_layout", columnDefinition = "text")
+    private String dashboardLayout;
+
     @ManyToMany(fetch = FetchType.LAZY)
     @JoinTable(name = "app_user_roles",
             joinColumns = @JoinColumn(name = "user_id"),

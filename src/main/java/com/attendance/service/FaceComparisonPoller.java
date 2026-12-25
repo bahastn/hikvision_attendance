@@ -109,7 +109,7 @@ public class FaceComparisonPoller {
                 result.oldestFailed() != null ? LocalDateTime.ofInstant(Instant.ofEpochMilli(result.oldestFailed()), zone) : null);
         if (camera.getLastMatchTime() == null || !newCursor.equals(camera.getLastMatchTime())) {
             camera.setLastMatchTime(newCursor);
-            cameraRepository.save(camera);
+            cameraRepository.updateLastMatchTime(camera.getId(), newCursor);
         }
 
         eventProcessor.markConnected(camera);

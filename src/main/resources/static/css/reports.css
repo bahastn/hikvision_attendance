@@ -1,0 +1,106 @@
+/* Reports page (/reports). Screen chrome only; the report document's own styles live in reports.js
+   (REPORT_CSS) so the preview, the print iframe and the PDF render share one stylesheet.
+   Everything here is scoped under #report-page or prefixed .rpt- so nothing leaks into other pages. */
+
+#report-page .rpt-toolbar-card { margin-bottom: 16px; }
+
+#report-page .rpt-filters {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 12px 16px;
+}
+
+#report-page .rpt-field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin: 0;
+    min-width: 170px;
+}
+
+#report-page .rpt-field .form-control { min-width: 170px; }
+
+#report-page .rpt-field-label {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--hk-text-muted, #6c757d);
+}
+
+#report-page .rpt-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-inline-start: auto;
+}
+
+#report-page .rpt-actions .btn[disabled] {
+    opacity: .5;
+    cursor: not-allowed;
+}
+
+#report-page .rpt-btn-pdf:not([disabled]) i { color: #d32f2f; }
+#report-page .rpt-btn-xls:not([disabled]) i { color: #1d6f42; }
+
+#report-page .rpt-stage {
+    background: #e9edf2;
+    border: 1px solid var(--hk-border, #e0e0e0);
+    border-radius: 8px;
+    padding: 24px 12px;
+    overflow: auto;
+    max-height: calc(100vh - 260px);
+    min-height: 320px;
+}
+
+#report-page .rpt-message {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    min-height: 260px;
+    color: var(--hk-text-muted, #6c757d);
+    font-size: 15px;
+    text-align: center;
+}
+
+/* display:flex above would otherwise override the [hidden] attribute (author CSS beats the UA rule). */
+#report-page .rpt-message[hidden] { display: none; }
+
+#report-page .rpt-message i { font-size: 34px; opacity: .45; }
+#report-page .rpt-message.rpt-message--error { color: var(--hk-danger, #dc3545); }
+#report-page .rpt-message.rpt-message--loading i { animation: rpt-spin 1s linear infinite; }
+
+@keyframes rpt-spin { to { transform: rotate(360deg); } }
+
+/* A4 "paper" preview */
+#report-page .rpt-paper {
+    width: 210mm;
+    min-height: 297mm;
+    margin: 0 auto;
+    padding: 12mm 10mm;
+    background: #fff;
+    box-shadow: 0 4px 18px rgba(15, 23, 42, .18);
+    box-sizing: border-box;
+}
+
+#report-page .rpt-paper[hidden] { display: none; }
+
+/* Ctrl+P on the whole app page: print only the paper. The Print button uses its own clean iframe. */
+@media print {
+    @page { size: A4 portrait; margin: 10mm 10mm 12mm; }
+    body * { visibility: hidden !important; }
+    #rpt-paper, #rpt-paper * { visibility: visible !important; }
+    #rpt-paper {
+        position: absolute;
+        inset-inline-start: 0;
+        top: 0;
+        width: 100%;
+        min-height: 0;
+        padding: 0;
+        margin: 0;
+        box-shadow: none;
+    }
+    #report-page .rpt-stage { overflow: visible; max-height: none; border: 0; padding: 0; background: #fff; }
+    * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+}

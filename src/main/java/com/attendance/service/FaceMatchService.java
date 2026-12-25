@@ -15,7 +15,9 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.OutputStreamWriter;
 import java.io.PrintWriter;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -100,8 +102,24 @@ public class FaceMatchService {
 
     /** Mark a match as handled by the attendance pipeline. */
     public void markAttendanceProcessed(FaceMatchRecord record) {
+        markAttendanceProcessed(record, null);
+    }
+
+    /**
+     * Mark a match as handled and link it to what it did: the attendance action (check-in,
+     * check-out, duplicate, ...), the attendance record it touched, and the employee the pipeline
+     * attributed it to (kept only when the match is not already linked to someone by a reviewer).
+     */
+    public void markAttendanceProcessed(FaceMatchRecord record, FaceEventProcessor.Outcome outcome) {
         record.setAttendanceProcessed(true);
         record.setProcessError(null);
+        if (outcome != null) {
+            record.setAttendanceAction(outcome.action());
+            record.setAttendanceRecordId(outcome.attendanceRecordId());
+            if (record.getEmployeeId() == null && outcome.employeeDbId() != null) {
+                record.setEmployeeId(outcome.employeeDbId());
+            }
+        }
         matchRepository.save(record);
     }
 
@@ -171,6 +189,18 @@ public class FaceMatchService {
     public Page<FaceMatchRecordDTO> searchMatches(Pageable pageable, Long cameraId, String status,
                                                   Double minSimilarity, String query,
                                                   LocalDateTime start, LocalDateTime end) {
+        return searchMatches(pageable, cameraId, status, minSimilarity, query, start, end, null);
+    }
+
+    /**
+     * As above, optionally limited to the matches that produced one attendance action
+     * ({@code CHECK_IN}, {@code CHECK_OUT}, {@code DUPLICATE}, ...).
+     */
+    @Transactional(readOnly = true)
+    public Page<FaceMatchRecordDTO> searchMatches(Pageable pageable, Long cameraId, String status,
+                                                  Double minSimilarity, String query,
+                                                  LocalDateTime start, LocalDateTime end, String action) {
+        String actionFilter = (action == null || action.isBlank()) ? null : action.trim().toUpperCase();
         FaceMatchRecord.MatchStatus statusEnum = null;
         if (status != null && !status.isBlank()) {
             try {
@@ -183,7 +213,7 @@ public class FaceMatchService {
                 ? null
                 : "%" + query.trim().toLowerCase() + "%";
 
-        return matchRepository.search(statusEnum, cameraId, minSimilarity, start, end, like, pageable)
+        return matchRepository.search(statusEnum, cameraId, minSimilarity, actionFilter, start, end, like, pageable)
                 .map(this::toDTO);
     }
 
@@ -254,26 +284,29 @@ public class FaceMatchService {
         matches.forEach(m -> m.setStatus(FaceMatchRecord.MatchStatus.EXPORTED));
         matchRepository.saveAll(matches);
 
-        // Generate CSV
+        // Generate CSV explicitly as UTF-8 so Kurdish names survive the export.
         ByteArrayOutputStream baos = new ByteArrayOutputStream();
-        PrintWriter writer = new PrintWriter(baos);
-        
-        // Header
-        writer.println("Match ID,Camera,Camera PID,Certificate Number,Person Name,Similarity,Match Time,Status,Employee ID,Employee Name");
-        
+        PrintWriter writer = new PrintWriter(new OutputStreamWriter(baos, StandardCharsets.UTF_8));
+
+        writer.println("Match ID,Camera,Camera Role,Attendance Action,Camera PID,Certificate Number,Person Name,Similarity,Match Time,Status,Employee ID,Employee Name (English),Employee Name (Kurdish)");
+
         DateTimeFormatter formatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
         for (FaceMatchRecord m : matches) {
-            writer.printf("%d,%s,%s,%s,%s,%.2f,%s,%s,%s,%s%n",
-                    m.getId(),
-                    m.getCamera() != null ? m.getCamera().getCameraName() : "",
-                    m.getCameraPid() != null ? m.getCameraPid() : "",
-                    m.getCertificateNumber() != null ? m.getCertificateNumber() : "",
-                    m.getPersonName() != null ? m.getPersonName().replace(",", ";") : "",
-                    m.getSimilarity() != null ? m.getSimilarity() : 0.0,
-                    m.getMatchTime() != null ? m.getMatchTime().format(formatter) : "",
-                    m.getStatus(),
-                    m.getEmployeeId() != null ? m.getEmployeeId() : "",
-                    ""); // Employee name would need lookup
+            FaceMatchRecordDTO dto = toDTO(m);
+            writer.println(String.join(",",
+                    csv(m.getId()),
+                    csv(m.getCamera() != null ? m.getCamera().getCameraName() : null),
+                    csv(dto.getCameraRole()),
+                    csv(m.getAttendanceAction()),
+                    csv(m.getCameraPid()),
+                    csv(m.getCertificateNumber()),
+                    csv(m.getPersonName()),
+                    csv(String.format(Locale.ROOT, "%.2f", m.getSimilarity() != null ? m.getSimilarity() : 0.0)),
+                    csv(m.getMatchTime() != null ? m.getMatchTime().format(formatter) : null),
+                    csv(m.getStatus()),
+                    csv(m.getEmployeeId()),
+                    csv(dto.getEmployeeName()),
+                    csv(dto.getEmployeeNameKurdish())));
         }
         writer.flush();
         writer.close();
@@ -286,7 +319,7 @@ public class FaceMatchService {
                 .totalMatches(matches.size())
                 .exportData(baos.toByteArray())
                 .exportFilename(filename)
-                .exportContentType("text/csv")
+                .exportContentType("text/csv; charset=UTF-8")
                 .syncTime(LocalDateTime.now())
                 .build();
     }
@@ -435,13 +468,43 @@ public class FaceMatchService {
         syncHistoryRepository.save(history);
     }
 
-    private FaceMatchRecordDTO toDTO(FaceMatchRecord record) {
-        String employeeName = null;
-        if (record.getEmployeeId() != null) {
-            employeeName = employeeRepository.findById(record.getEmployeeId())
-                    .map(Employee::getFullName)
-                    .orElse(null);
+    private static String csv(Object value) {
+        if (value == null) {
+            return "";
         }
+        String text = value.toString();
+        if (text.indexOf(',') >= 0 || text.indexOf('"') >= 0 || text.indexOf('\n') >= 0
+                || text.indexOf('\r') >= 0) {
+            return '"' + text.replace("\"", "\"\"") + '"';
+        }
+        return text;
+    }
+
+    private Employee resolveEmployee(FaceMatchRecord record) {
+        if (record.getEmployeeId() != null) {
+            Employee linked = employeeRepository.findById(record.getEmployeeId()).orElse(null);
+            if (linked != null) {
+                return linked;
+            }
+        }
+        if (record.getCertificateNumber() != null && !record.getCertificateNumber().isBlank()) {
+            return employeeRepository.findByEmployeeId(record.getCertificateNumber().trim()).orElse(null);
+        }
+        return null;
+    }
+
+    /** AUTO / CHECK_IN / CHECK_OUT for the camera, or null when the match has no camera any more. */
+    private static String cameraRoleOf(CameraConfig camera) {
+        if (camera == null) {
+            return null;
+        }
+        return camera.getDirectionRole() != null
+                ? camera.getDirectionRole().name()
+                : CameraConfig.CameraDirection.AUTO.name();
+    }
+
+    private FaceMatchRecordDTO toDTO(FaceMatchRecord record) {
+        Employee employee = resolveEmployee(record);
 
         return FaceMatchRecordDTO.builder()
                 .id(record.getId())
@@ -458,8 +521,12 @@ public class FaceMatchService {
                 .processedBy(record.getProcessedBy())
                 .processedAt(record.getProcessedAt())
                 .employeeId(record.getEmployeeId())
-                .employeeName(employeeName)
+                .employeeName(employee != null ? employee.getFullName() : null)
+                .employeeNameKurdish(employee != null ? employee.getFullNameKurdish() : null)
                 .hasPhoto(record.getFacePicUrl() != null || record.getSnapPicUrl() != null)
+                .cameraRole(cameraRoleOf(record.getCamera()))
+                .attendanceAction(record.getAttendanceAction())
+                .attendanceRecordId(record.getAttendanceRecordId())
                 .build();
     }
 }

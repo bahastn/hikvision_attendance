@@ -17,6 +17,8 @@ public class FaceSampleDTO {
     private String source;
     /** True for the enrollment photo that is also on the cameras (cannot be deleted here). */
     private boolean primary;
+    /** FRONT, LEFT, RIGHT, UP, DOWN or OTHER (the enrollment photo counts as FRONT). */
+    private String pose;
     private String imageUrl;
     private Double qualityScore;
     private Double detScore;

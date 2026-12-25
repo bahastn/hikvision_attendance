@@ -57,7 +57,7 @@ public class CameraFaceLibraryService {
     /** One person as reported by the camera's FDLib. */
     public record CameraFacePerson(String pid, String name, String certificateNumber,
                                    boolean inDatabase, Long employeeDbId, String employeeName,
-                                   boolean employeeActive) {
+                                   String employeeNameKurdish, boolean employeeActive) {
     }
 
     /** Result of a sync operation. */
@@ -89,6 +89,7 @@ public class CameraFaceLibraryService {
                     match != null,
                     match != null ? match.getId() : null,
                     match != null ? match.getFullName() : null,
+                    match != null ? match.getFullNameKurdish() : null,
                     match != null && Boolean.TRUE.equals(match.getIsActive())));
         }
         return result;
@@ -173,9 +174,9 @@ public class CameraFaceLibraryService {
             }
         }
 
-        camera.setLastSync(LocalDateTime.now());
-        camera.setLastLibrarySync(LocalDateTime.now());
-        cameraRepository.save(camera);
+        // Targeted update: saving the camera object loaded before this long sync would undo edits
+        // made on the Cameras page meanwhile (e.g. its check-in / check-out role).
+        cameraRepository.updateSyncTimes(camera.getId(), LocalDateTime.now());
 
         log.info("Face library sync on {}: {} imported, {} linked, {} removed, {} skipped",
                 camera.getCameraName(), imported, linked, removed, skipped);
@@ -234,7 +235,7 @@ public class CameraFaceLibraryService {
     private Employee importPerson(CameraConfig camera, HikvisionIsapiClient.FaceLibPerson person) {
         // Face photo (best-effort — the employee is created even without it)
         String faceImageUrl = null;
-        Optional<byte[]> photo = isapiClient.downloadFacePicture(camera, faceLibId, person.pid);
+        Optional<byte[]> photo = isapiClient.downloadFacePicture(camera, faceLibId, person.pid, person.picUrl);
         if (photo.isPresent()) {
             faceImageUrl = saveImportedPhoto(person.certificateNumber, photo.get());
         }

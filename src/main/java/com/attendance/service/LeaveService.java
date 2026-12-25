@@ -303,6 +303,7 @@ public class LeaveService {
                 .groupId(leave.getEmployee().getGroup() != null ? leave.getEmployee().getGroup().getId() : null)
                 .employeeId(leave.getEmployee().getEmployeeId())
                 .employeeName(leave.getEmployee().getFullName())
+                .employeeNameKurdish(leave.getEmployee().getFullNameKurdish())
                 .department(leave.getEmployee().getDepartment())
                 .leaveTypeId(leave.getLeaveType() != null ? leave.getLeaveType().getId() : null)
                 .leaveTypeCode(leave.getLeaveType() != null ? leave.getLeaveType().getCode() : null)

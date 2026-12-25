@@ -96,12 +96,14 @@ public class EnhancedCameraFaceLibraryService {
             } else {
                 dto.setEmployeeDbId(match.getId());
                 dto.setEmployeeName(match.getFullName());
+                dto.setEmployeeNameKurdish(match.getFullNameKurdish());
                 dto.setEmployeeActive(Boolean.TRUE.equals(match.getIsActive()));
                 
                 if (!Boolean.TRUE.equals(match.getIsActive())) {
                     dto.setSuggestedAction("REMOVE - Employee is deactivated");
                     deactivated.add(dto);
-                } else if (!Objects.equals(match.getFullName(), p.name)) {
+                } else if (!namesEqual(match.getFullName(), p.name)
+                        && !namesEqual(match.getFullNameKurdish(), p.name)) {
                     dto.setConflictReason("Name mismatch: Camera='" + p.name + "' vs DB='" + match.getFullName() + "'");
                     dto.setSuggestedAction("UPDATE - Sync name from camera");
                     conflicts.add(dto);
@@ -200,9 +202,9 @@ public class EnhancedCameraFaceLibraryService {
             }
         }
 
-        camera.setLastSync(LocalDateTime.now());
-        camera.setLastLibrarySync(LocalDateTime.now());
-        cameraRepository.save(camera);
+        // Targeted update: saving the camera object loaded before this long sync would undo edits
+        // made on the Cameras page meanwhile (e.g. its check-in / check-out role).
+        cameraRepository.updateSyncTimes(camera.getId(), LocalDateTime.now());
 
         return new SyncResult(imported, linked, removed, skipped, updated, messages, batchId);
     }
@@ -266,9 +268,9 @@ public class EnhancedCameraFaceLibraryService {
             }
         }
 
-        camera.setLastSync(LocalDateTime.now());
-        camera.setLastLibrarySync(LocalDateTime.now());
-        cameraRepository.save(camera);
+        // Targeted update: saving the camera object loaded before this long sync would undo edits
+        // made on the Cameras page meanwhile (e.g. its check-in / check-out role).
+        cameraRepository.updateSyncTimes(camera.getId(), LocalDateTime.now());
 
         log.info("Face library sync on {}: {} imported, {} linked, {} updated, {} removed, {} skipped",
                 camera.getCameraName(), imported, linked, updated, removed, skipped);
@@ -350,6 +352,13 @@ public class EnhancedCameraFaceLibraryService {
     // Helper Methods
     // ------------------------------------------------------------------
 
+    private static boolean namesEqual(String first, String second) {
+        if (first == null || second == null) {
+            return Objects.equals(first, second);
+        }
+        return first.trim().equalsIgnoreCase(second.trim());
+    }
+
     private CameraConfig getActiveCamera(Long cameraId) {
         return cameraRepository.findById(cameraId)
                 .filter(c -> Boolean.TRUE.equals(c.getIsActive()))
@@ -361,7 +370,7 @@ public class EnhancedCameraFaceLibraryService {
         // Photo download is the slow part of a large sync; skip it unless explicitly enabled.
         String faceImageUrl = null;
         if (downloadPhotosOnSync) {
-            Optional<byte[]> photo = isapiClient.downloadFacePicture(camera, faceLibId, person.pid);
+            Optional<byte[]> photo = isapiClient.downloadFacePicture(camera, faceLibId, person.pid, person.picUrl);
             if (photo.isPresent()) {
                 faceImageUrl = saveImportedPhoto(employeeId, photo.get());
             }

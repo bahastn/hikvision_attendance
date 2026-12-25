@@ -89,6 +89,16 @@ public class AttendanceRestController {
         return ResponseEntity.ok(ApiResponse.success(employeeService.getEmployeeById(id)));
     }
 
+    /**
+     * Live duplicate check for the Add Employee form. Checks every employee (all groups,
+     * active or not), because the code must be unique across the whole system.
+     */
+    @GetMapping("/employees/exists")
+    @RequiresPermission(module = EMPLOYEES, action = MODIFY)
+    public ResponseEntity<ApiResponse<Boolean>> employeeIdExists(@RequestParam String employeeId) {
+        return ResponseEntity.ok(ApiResponse.success(employeeService.isEmployeeIdTaken(employeeId)));
+    }
+
     @PostMapping("/employees")
     @RequiresPermission(module = EMPLOYEES, action = MODIFY)
     public ResponseEntity<ApiResponse<EmployeeDTO>> createEmployee(@RequestBody EmployeeDTO dto) {

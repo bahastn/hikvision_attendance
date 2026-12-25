@@ -1,0 +1,39 @@
+# IntelliJ IDEA
+.idea/
+*.iml
+*.ipr
+*.iws
+
+# Maven build output
+target/
+
+# OS files
+Thumbs.db
+.DS_Store
+
+# Local secrets (database password, encryption key)
+config/secrets.properties
+.env
+
+# Captured face images (biometric personal data)
+faces/
+
+# Uploaded leave attachments (supporting documents)
+leave-attachments/
+
+# Logs
+*.log
+
+# Local camera/debug scratch scripts (may contain device credentials)
+/check-camera-lock.ps1
+/verify-password.html
+/test-camera.ps1
+/test-camera-connection.sh
+/test-camera-security.ps1
+/test-digest.ps1
+/test-digest-v2.ps1
+/test-rtsp-auth.ps1
+
+# Claude Code local settings
+/.claude/settings.local.json
+/.claude/scheduled_tasks.lock

@@ -1,13 +1,17 @@
 package com.attendance.service;
 
+import com.attendance.dto.AttendanceDTO;
 import com.attendance.dto.EmployeeDTO;
 import com.attendance.dto.FaceCaptureDTO;
 import com.attendance.dto.FaceEvent;
 import com.attendance.entity.CameraConfig;
 import com.attendance.entity.Employee;
 import com.attendance.entity.FaceCapture;
+import com.attendance.repository.CameraConfigRepository;
 import com.attendance.repository.EmployeeRepository;
 import com.attendance.repository.FaceCaptureRepository;
+import com.attendance.repository.FaceMatchRecordRepository;
+import com.attendance.entity.FaceMatchRecord;
 import com.attendance.repository.FaceReviewOutcomeRepository;
 import com.attendance.entity.FaceReviewOutcome;
 import lombok.RequiredArgsConstructor;
@@ -27,9 +31,15 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.Collections;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.function.Function;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * Rolling 24-hour library of every face picture captured by the cameras.
@@ -50,6 +60,9 @@ public class FaceCaptureService {
     private final EmployeeRepository employeeRepository;
     private final ApplicationEventPublisher eventPublisher;
     private final FaceReviewOutcomeRepository reviewOutcomeRepository;
+    private final CameraConfigRepository cameraRepository;
+    private final FaceMatchRecordRepository matchRepository;
+    private final CameraPhotoService cameraPhotoService;
 
     @Value("${attendance.face-storage-dir:faces}")
     private String faceStorageDir;
@@ -64,6 +77,16 @@ public class FaceCaptureService {
      */
     @Transactional
     public void recordCapture(CameraConfig camera, FaceEvent event, byte[] picture, Employee employee) {
+        recordCapture(camera, event, picture, employee, null);
+    }
+
+    /**
+     * As above, also remembering what the capture did to the employee's attendance
+     * ({@code CHECK_IN} / {@code CHECK_OUT} / {@code DUPLICATE}; null when nothing was recorded).
+     */
+    @Transactional
+    public void recordCapture(CameraConfig camera, FaceEvent event, byte[] picture, Employee employee,
+                              String attendanceAction) {
         if (picture == null || picture.length == 0) {
             return;
         }
@@ -79,10 +102,12 @@ public class FaceCaptureService {
                     .personName(event.getPersonName())
                     .similarity(event.getSimilarity())
                     .recognitionSource("CAMERA")
+                    .attendanceAction(employee != null ? attendanceAction : null)
                     .reviewStatus(FaceCapture.ReviewStatus.NONE)
                     .capturedAt(capturedAt)
                     .expiresAt(capturedAt.plusHours(retentionHours))
                     .build());
+            archive(camera, event, imageUrl, capturedAt, picture, employee);
         } catch (IOException e) {
             log.warn("Failed to store captured face: {}", e.getMessage());
         }
@@ -140,10 +165,50 @@ public class FaceCaptureService {
                     .capturedAt(capturedAt)
                     .expiresAt(capturedAt.plusHours(retentionHours))
                     .build());
+            // Not decided yet: archived as an unknown face.
+            archive(camera, event, imageUrl, capturedAt, picture, null);
             log.info("Uncertain InsightFace match queued for review: candidate {} ({}), score {}",
                     candidate.getEmployeeId(), candidate.getFullName(), String.format("%.3f", score));
         } catch (IOException e) {
             log.warn("Failed to store uncertain face match: {}", e.getMessage());
+        }
+    }
+
+    /**
+     * Keep the capture in the permanent Camera Photos archive too (this 24-hour library deletes
+     * its own copy). Best effort: a failure here never affects the capture or the attendance.
+     */
+    private void archive(CameraConfig camera, FaceEvent event, String imageUrl, LocalDateTime capturedAt,
+                         byte[] picture, Employee employee) {
+        try {
+            String fileName = imageUrl.substring(imageUrl.lastIndexOf('/') + 1);
+            cameraPhotoService.archiveLocal(CameraPhotoService.captureFileKey(fileName), camera.getId(),
+                    camera.getCameraName(), CameraPhotoService.roleOf(camera), capturedAt, picture,
+                    employee != null ? employee.getId() : null,
+                    employee != null ? employee.getFullName() : event.getPersonName(),
+                    employee != null ? employee.getEmployeeId() : event.getEmployeeNo(),
+                    event.getSimilarity());
+        } catch (Exception e) {
+            log.debug("Capture not added to the camera photo archive: {}", e.getMessage());
+        }
+    }
+
+    /**
+     * Keep the picture of an event the attendance pipeline skipped (repeat sighting inside the
+     * cooldown, low similarity) in the Camera Photos archive only: no 24-hour library row, no
+     * attendance. Best effort.
+     */
+    public void archiveSkipped(CameraConfig camera, FaceEvent event, byte[] picture, Employee employee) {
+        if (picture == null || picture.length == 0) {
+            return;
+        }
+        try {
+            // Without a resolved employee the row is a plain unknown face: the camera's guess at a
+            // name is not trusted enough to be shown on it.
+            cameraPhotoService.archiveSighting(camera, capturedAtOf(event), picture, employee,
+                    null, null, event.getSimilarity());
+        } catch (Exception e) {
+            log.debug("Skipped capture not added to the camera photo archive: {}", e.getMessage());
         }
     }
 
@@ -167,8 +232,8 @@ public class FaceCaptureService {
     /** Captures awaiting human review (uncertain InsightFace suggestions), newest first. */
     @Transactional(readOnly = true)
     public List<FaceCaptureDTO> listPendingReview() {
-        return captureRepository.findByReviewStatusOrderByCapturedAtDesc(FaceCapture.ReviewStatus.PENDING_REVIEW)
-                .stream().map(this::toDTO).collect(Collectors.toList());
+        return toDTOs(captureRepository.findByReviewStatusOrderByCapturedAtDesc(
+                FaceCapture.ReviewStatus.PENDING_REVIEW));
     }
 
     /**
@@ -187,15 +252,20 @@ public class FaceCaptureService {
         Employee employee = employeeRepository.findByEmployeeId(targetId)
                 .orElseThrow(() -> new RuntimeException("Employee not found: " + targetId));
 
-        String direction = attendanceService.hasOpenCheckInToday(employee.getId()) ? "OUT" : "IN";
         Double scorePercent = capture.getCandidateScore() != null ? capture.getCandidateScore() * 100.0 : null;
         // Record the attendance at the moment the face was captured, not when the reviewer clicked.
         Long capturedAtMillis = capture.getCapturedAt() != null
                 ? capture.getCapturedAt().atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
                 : null;
+        // The camera that took the picture decides the direction: an entrance camera always checks
+        // in, an exit camera always checks out, an automatic one goes by the employee's state on
+        // the day of the capture.
+        CameraConfig camera = capture.getCameraId() != null
+                ? cameraRepository.findById(capture.getCameraId()).orElse(null) : null;
+        String direction = attendanceService.resolveDirection(camera, employee.getId(), capturedAtMillis);
         // A camera match that InsightFace could not confirm stays a camera recognition once confirmed.
         String source = "CAMERA_VERIFY".equals(capture.getRecognitionSource()) ? "CAMERA" : "INSIGHTFACE";
-        attendanceService.processDetection(
+        AttendanceDTO attendance = attendanceService.processDetection(
                 employee.getEmployeeId(),
                 capture.getCameraName() != null ? capture.getCameraName() : "INSIGHTFACE",
                 scorePercent,
@@ -205,6 +275,10 @@ public class FaceCaptureService {
                 source);
 
         capture.setReviewStatus(FaceCapture.ReviewStatus.CONFIRMED);
+        capture.setAttendanceAction(attendance != null ? attendance.getAction() : null);
+        if (attendance != null) {
+            updateMatchOfCapture(capture, attendance.getAction(), attendance.getId(), employee.getId());
+        }
         capture.setMatchedEmployeeId(employee.getEmployeeId());
         capture.setMatchedEmployeeName(employee.getFullName());
         captureRepository.save(capture);
@@ -213,6 +287,33 @@ public class FaceCaptureService {
         // Let InsightFace learn from the confirmed capture (after commit, async; no-op when off).
         eventPublisher.publishEvent(new FaceEmbeddingEvents.CaptureConfirmed(
                 capture.getId(), employee.getId(), capture.getImageUrl(), currentUsername()));
+    }
+
+    /** Carry a review decision over to the camera event (face match) the capture came from. */
+    private void updateMatchOfCapture(FaceCapture capture, String action, Long attendanceRecordId,
+                                         Long employeeDbId) {
+        try {
+            // The pending match carries the database id of the candidate it was held for; use it to
+            // tell apart two people the camera matched in the same second.
+            Long candidateDbId = capture.getCandidateEmployeeId() == null ? null
+                    : employeeRepository.findByEmployeeId(capture.getCandidateEmployeeId())
+                            .map(Employee::getId).orElse(null);
+            for (FaceMatchRecord match : matchRepository.findByCameraIdAndMatchTimeAndAttendanceAction(
+                    capture.getCameraId(), capture.getCapturedAt(), FaceEventProcessor.ACTION_PENDING_REVIEW)) {
+                if (candidateDbId != null && match.getEmployeeId() != null
+                        && !candidateDbId.equals(match.getEmployeeId())) {
+                    continue;
+                }
+                match.setAttendanceAction(action);
+                match.setAttendanceRecordId(attendanceRecordId);
+                if (employeeDbId != null) {
+                    match.setEmployeeId(employeeDbId);
+                }
+                matchRepository.save(match);
+            }
+        } catch (RuntimeException e) {
+            log.warn("Could not update the face match of capture {}: {}", capture.getId(), e.getMessage());
+        }
     }
 
     private static String currentUsername() {
@@ -227,6 +328,7 @@ public class FaceCaptureService {
                 .orElseThrow(() -> new RuntimeException("Face capture not found"));
         capture.setReviewStatus(FaceCapture.ReviewStatus.REJECTED);
         captureRepository.save(capture);
+        updateMatchOfCapture(capture, FaceEventProcessor.ACTION_REJECTED, null, null);
         logReviewOutcome(capture, false);
     }
 
@@ -250,7 +352,7 @@ public class FaceCaptureService {
         List<FaceCapture> captures = cameraId != null
                 ? captureRepository.findByCameraIdAndExpiresAtAfterOrderByCapturedAtDesc(cameraId, LocalDateTime.now())
                 : captureRepository.findByExpiresAtAfterOrderByCapturedAtDesc(LocalDateTime.now());
-        return captures.stream().map(this::toDTO).collect(Collectors.toList());
+        return toDTOs(captures);
     }
 
     /** Delete one capture: database row plus its image file. */
@@ -313,7 +415,24 @@ public class FaceCaptureService {
         }
     }
 
-    private FaceCaptureDTO toDTO(FaceCapture c) {
+    private List<FaceCaptureDTO> toDTOs(List<FaceCapture> captures) {
+        Set<String> employeeIds = captures.stream()
+                .flatMap(c -> Stream.of(c.getMatchedEmployeeId(), c.getCandidateEmployeeId(),
+                        c.getAlternativeEmployeeId()))
+                .filter(Objects::nonNull)
+                .filter(id -> !id.isBlank())
+                .collect(Collectors.toSet());
+        Map<String, Employee> employeesById = employeeIds.isEmpty()
+                ? Collections.emptyMap()
+                : employeeRepository.findByEmployeeIdIn(employeeIds).stream()
+                        .collect(Collectors.toMap(Employee::getEmployeeId, Function.identity(), (a, b) -> a));
+        return captures.stream().map(c -> toDTO(c, employeesById)).collect(Collectors.toList());
+    }
+
+    private FaceCaptureDTO toDTO(FaceCapture c, Map<String, Employee> employeesById) {
+        Employee matched = employeesById.get(c.getMatchedEmployeeId());
+        Employee candidate = employeesById.get(c.getCandidateEmployeeId());
+        Employee alternative = employeesById.get(c.getAlternativeEmployeeId());
         return FaceCaptureDTO.builder()
                 .id(c.getId())
                 .cameraId(c.getCameraId())
@@ -322,19 +441,23 @@ public class FaceCaptureService {
                 .capturedAt(c.getCapturedAt() != null ? c.getCapturedAt().toString() : null)
                 .expiresAt(c.getExpiresAt() != null ? c.getExpiresAt().toString() : null)
                 .matchedEmployeeId(c.getMatchedEmployeeId())
-                .matchedEmployeeName(c.getMatchedEmployeeName())
+                .matchedEmployeeName(matched != null ? matched.getFullName() : c.getMatchedEmployeeName())
+                .matchedEmployeeNameKurdish(matched != null ? matched.getFullNameKurdish() : null)
                 .personName(c.getPersonName())
                 .similarity(c.getSimilarity())
                 .matched(c.getMatchedEmployeeId() != null && !c.getMatchedEmployeeId().isBlank())
                 .recognitionSource(c.getRecognitionSource())
                 .candidateEmployeeId(c.getCandidateEmployeeId())
-                .candidateEmployeeName(c.getCandidateEmployeeName())
+                .candidateEmployeeName(candidate != null ? candidate.getFullName() : c.getCandidateEmployeeName())
+                .candidateEmployeeNameKurdish(candidate != null ? candidate.getFullNameKurdish() : null)
                 .candidateScore(c.getCandidateScore())
                 .matchNote(c.getMatchNote())
                 .alternativeEmployeeId(c.getAlternativeEmployeeId())
-                .alternativeEmployeeName(c.getAlternativeEmployeeName())
+                .alternativeEmployeeName(alternative != null ? alternative.getFullName() : c.getAlternativeEmployeeName())
+                .alternativeEmployeeNameKurdish(alternative != null ? alternative.getFullNameKurdish() : null)
                 .alternativeScore(c.getAlternativeScore())
                 .reviewStatus(c.getReviewStatus() != null ? c.getReviewStatus().name() : null)
+                .attendanceAction(c.getAttendanceAction())
                 .build();
     }
 

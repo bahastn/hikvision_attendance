@@ -26,6 +26,7 @@ public class PageController {
     private final AttendanceService attendanceService;
     private final CameraService cameraService;
     private final com.attendance.security.AccessControlService access;
+    private final com.attendance.security.PasswordPolicy passwordPolicy;
 
     @GetMapping("/login")
     @PublicEndpoint
@@ -72,17 +73,21 @@ public class PageController {
 
     @GetMapping("/face-library")
     @RequiresPermission(module = FACE_RECOGNITION, action = VIEW)
-    public String faceLibrary(Model model, HttpServletRequest request) {
-        addCommonAttributes(model, request, "face-library", "page.faceLibrary");
-        return "face-library";
+    public String faceLibrary() {
+        // The Face Library was merged into the Camera Photos page; keep old links working.
+        return "redirect:/camera-photos";
     }
 
-    @GetMapping("/camera-sync")
+    /**
+     * Camera Photos: every face the cameras captured (known and unknown), archived on the server.
+     * The old /camera-sync URL is kept so existing sidebar links and bookmarks still work.
+     */
+    @GetMapping({"/camera-photos", "/camera-sync"})
     @RequiresPermission(module = FACE_RECOGNITION, action = VIEW)
-    public String cameraSync(Model model, HttpServletRequest request) {
-        addCommonAttributes(model, request, "camera-sync", "page.cameraSync");
+    public String cameraPhotos(Model model, HttpServletRequest request) {
+        addCommonAttributes(model, request, "camera-photos", "page.cameraPhotos");
         model.addAttribute("cameras", cameraService.getActiveCameras());
-        return "camera-sync-enhanced";
+        return "camera-photos";
     }
 
     @GetMapping("/face-matches")
@@ -167,6 +172,7 @@ public class PageController {
     @RequiresPermission(module = USER_MANAGEMENT, action = VIEW)
     public String users(Model model, HttpServletRequest request) {
         addCommonAttributes(model, request, "users", "page.users");
+        model.addAttribute("passwordMinLength", passwordPolicy.minLength());
         return "users";
     }
 

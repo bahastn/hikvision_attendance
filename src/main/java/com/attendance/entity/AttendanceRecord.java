@@ -51,6 +51,22 @@ public class AttendanceRecord {
     private String direction;
 
     /**
+     * Camera time of the latest check-in / check-out applied to this record: the last entry while
+     * the employee is in work, the check-out once they left. Used to recognise older events that
+     * arrive late. Null on rows written before this column existed.
+     */
+    @Column(name = "last_event_time")
+    private LocalDateTime lastEventTime;
+
+    /**
+     * Camera time of the entry that put the employee (back) in work: the first check-in, or the
+     * latest re-entry after a check-out. Unlike {@link #lastEventTime} it is not moved by repeat
+     * sightings at the entrance. Null on rows written before this column existed (use checkIn).
+     */
+    @Column(name = "last_entry_time")
+    private LocalDateTime lastEntryTime;
+
+    /**
      * Which recognizer produced this record: {@code CAMERA} (Hikvision on-device match) or
      * {@code INSIGHTFACE} (the secondary fallback layer). Nullable — historical rows and the
      * camera path may leave it null, which is treated as CAMERA.

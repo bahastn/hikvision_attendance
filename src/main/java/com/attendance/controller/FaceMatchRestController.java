@@ -61,6 +61,7 @@ public class FaceMatchRestController {
             @RequestParam(required = false) String status,
             @RequestParam(required = false) Double minSimilarity,
             @RequestParam(required = false) String query,
+            @RequestParam(required = false) String action,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime from,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime to,
             @RequestParam(defaultValue = "0") int page,
@@ -69,7 +70,7 @@ public class FaceMatchRestController {
         int safeSize = Math.min(Math.max(size, 1), 200);
         int safePage = Math.max(page, 0);
         Page<FaceMatchRecordDTO> result = faceMatchService.searchMatches(
-                PageRequest.of(safePage, safeSize), cameraId, status, minSimilarity, query, from, to);
+                PageRequest.of(safePage, safeSize), cameraId, status, minSimilarity, query, from, to, action);
 
         Map<String, Object> body = Map.of(
                 "content", result.getContent(),

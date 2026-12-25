@@ -2,27 +2,123 @@
 <html xmlns:th="http://www.thymeleaf.org" th:replace="~{layout :: layout(~{::sidebar})}">
 <head><title th:text="#{page.reports}">Reports</title></head>
 <body>
-<div th:fragment="sidebar">
-    <div class="card">
+<!-- Everything this page needs (CSS, i18n, scripts) must stay INSIDE the fragment: layout.html keeps only this div. -->
+<div th:fragment="sidebar" id="report-page">
+
+    <link rel="stylesheet" th:href="@{/css/reports.css}">
+
+    <div class="card rpt-toolbar-card">
         <div class="card-header">
             <span class="card-title"><i class="fas fa-chart-bar icon-spacing"></i><span th:text="#{reports.title}">Attendance Reports</span></span>
         </div>
         <div class="card-body">
-            <div class="search-bar">
-                <input type="date" class="form-control" style="width:150px;">
-                <input type="date" class="form-control" style="width:150px;">
-                <select class="form-control" style="width:150px;">
-                    <option th:text="#{reports.allDepartments}">All Departments</option>
-                    <option>IT</option>
-                    <option>HR</option>
-                    <option>Finance</option>
-                </select>
-                <button class="btn btn-primary"><i class="fas fa-filter"></i> <span th:text="#{reports.filter}">Filter</span></button>
-                <button class="btn btn-secondary"><i class="fas fa-download"></i> <span th:text="#{reports.export}">Export</span></button>
-            </div>
-            <p style="color:var(--hk-text-muted);text-align:center;padding:40px;" th:text="#{reports.placeholder}">Report charts and analytics will be displayed here.</p>
+            <form class="rpt-filters" id="rpt-filters" onsubmit="return false;">
+                <label class="rpt-field">
+                    <span class="rpt-field-label" th:text="#{reports.group}">Group</span>
+                    <select class="form-control" id="rpt-group">
+                        <option value="all" th:text="#{reports.allGroups}">All groups</option>
+                    </select>
+                </label>
+                <label class="rpt-field">
+                    <span class="rpt-field-label" th:text="#{reports.status}">List</span>
+                    <select class="form-control" id="rpt-status">
+                        <option value="total" th:text="#{dashboard.totalEmployees}">Total Employees</option>
+                        <option value="present" th:text="#{dashboard.presentToday}">Present Today</option>
+                        <option value="inwork" th:text="#{dashboard.inWorkNow}">In Work Now</option>
+                        <option value="checkedout" th:text="#{dashboard.checkedOutToday}">Checked Out</option>
+                        <option value="late" th:text="#{dashboard.lateArrivals}">Late Arrivals</option>
+                        <option value="absent" th:text="#{dashboard.absentToday}">Absent Today</option>
+                        <option value="onleave" th:text="#{dashboard.onLeave}">On Leave</option>
+                    </select>
+                </label>
+                <label class="rpt-field">
+                    <span class="rpt-field-label" th:text="#{reports.date}">Date</span>
+                    <input type="date" class="form-control" id="rpt-date">
+                </label>
+                <label class="rpt-field">
+                    <span class="rpt-field-label" th:text="#{reports.dateTo}">To date (optional)</span>
+                    <input type="date" class="form-control" id="rpt-date-to">
+                </label>
+                <div class="rpt-actions">
+                    <button type="button" class="btn btn-primary" id="rpt-generate">
+                        <i class="fas fa-file-lines"></i> <span th:text="#{reports.generate}">Generate report</span>
+                    </button>
+                    <button type="button" class="btn btn-secondary" id="rpt-print" disabled>
+                        <i class="fas fa-print"></i> <span th:text="#{reports.print}">Print</span>
+                    </button>
+                    <button type="button" class="btn btn-secondary rpt-btn-pdf" id="rpt-pdf" disabled>
+                        <i class="fas fa-file-pdf"></i> <span th:text="#{reports.exportPdf}">PDF</span>
+                    </button>
+                    <button type="button" class="btn btn-secondary rpt-btn-xls" id="rpt-excel" disabled>
+                        <i class="fas fa-file-excel"></i> <span th:text="#{reports.exportExcel}">Excel</span>
+                    </button>
+                </div>
+            </form>
         </div>
     </div>
+
+    <div class="rpt-stage" id="rpt-stage">
+        <div class="rpt-message" id="rpt-message">
+            <i class="fas fa-file-lines"></i>
+            <span th:text="#{reports.title}">Attendance Reports</span>
+        </div>
+        <div class="rpt-paper" id="rpt-paper" hidden></div>
+    </div>
+
+    <script th:inline="javascript">
+        window.reportI18n = {
+            isRTL: /*[[${#locale.language == 'ku'}]]*/ false,
+            lang: /*[[${#locale.language}]]*/ 'en',
+            appName: /*[[#{app.name}]]*/ 'Kurdistan Parliament',
+            systemName: /*[[#{reports.systemName}]]*/ 'Attendance System',
+            docTitle: /*[[#{reports.docTitle}]]*/ 'Attendance report',
+            until: /*[[#{reports.until}]]*/ 'to',
+            futurePeriod: /*[[#{reports.futurePeriod}]]*/ 'The selected period has not started yet.',
+            maxDays: /*[[#{reports.maxDays}]]*/ 'A report can cover at most 31 days.',
+            preparedByName: /*[[${@perm.displayName()}]]*/ '',
+            title: /*[[#{reports.title}]]*/ 'Attendance Reports',
+            group: /*[[#{reports.group}]]*/ 'Group',
+            allGroups: /*[[#{reports.allGroups}]]*/ 'All groups',
+            noGroup: /*[[#{dashboard.noGroup}]]*/ 'No group',
+            date: /*[[#{reports.date}]]*/ 'Date',
+            noData: /*[[#{reports.noData}]]*/ 'No employees match this report.',
+            preparedBy: /*[[#{reports.preparedBy}]]*/ 'Prepared by',
+            page: /*[[#{reports.page}]]*/ 'Page',
+            libraryFailed: /*[[#{reports.libraryFailed}]]*/ 'Could not load the export library.',
+            statusLabels: {
+                total: /*[[#{dashboard.totalEmployees}]]*/ 'Total Employees',
+                present: /*[[#{dashboard.presentToday}]]*/ 'Present Today',
+                inwork: /*[[#{dashboard.inWorkNow}]]*/ 'In Work Now',
+                checkedout: /*[[#{dashboard.checkedOutToday}]]*/ 'Checked Out',
+                late: /*[[#{dashboard.lateArrivals}]]*/ 'Late Arrivals',
+                absent: /*[[#{dashboard.absentToday}]]*/ 'Absent Today',
+                onleave: /*[[#{dashboard.onLeave}]]*/ 'On Leave'
+            },
+            col: {
+                no: /*[[#{reports.col.no}]]*/ '#',
+                employeeId: /*[[#{reports.col.employeeId}]]*/ 'Employee No.',
+                name: /*[[#{reports.col.name}]]*/ 'Name',
+                department: /*[[#{reports.col.department}]]*/ 'Department',
+                position: /*[[#{reports.col.position}]]*/ 'Position',
+                group: /*[[#{reports.col.group}]]*/ 'Group',
+                checkIn: /*[[#{reports.col.checkIn}]]*/ 'Check-in',
+                checkOut: /*[[#{reports.col.checkOut}]]*/ 'Check-out',
+                workHours: /*[[#{reports.col.workHours}]]*/ 'Work hours',
+                status: /*[[#{reports.col.status}]]*/ 'Status'
+            },
+            state: {
+                present: /*[[#{reports.state.present}]]*/ 'Present',
+                late: /*[[#{reports.state.late}]]*/ 'Late',
+                earlyLeave: /*[[#{reports.state.earlyLeave}]]*/ 'Early leave',
+                absent: /*[[#{reports.state.absent}]]*/ 'Absent',
+                onLeave: /*[[#{reports.state.onLeave}]]*/ 'On leave',
+                inWork: /*[[#{reports.state.inWork}]]*/ 'In work',
+                checkedOut: /*[[#{reports.state.checkedOut}]]*/ 'Left work',
+                noRecord: /*[[#{reports.state.noRecord}]]*/ 'No record'
+            }
+        };
+    </script>
+    <script th:src="@{/js/reports.js}"></script>
 </div>
 </body>
 </html>

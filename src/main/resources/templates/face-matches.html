@@ -117,7 +117,20 @@
                         <label class="form-label" th:text="#{faceMatches.minSimilarity}">Min Similarity %</label>
                         <input type="number" class="form-control" id="filter-similarity" value="0" min="0" max="100">
                     </div>
-                    <div class="col-6">
+                    <div class="col-3">
+                        <label class="form-label" th:text="#{event.action.title}">Attendance</label>
+                        <select class="form-control" id="filter-action">
+                            <option value="" th:text="#{common.all}">All</option>
+                            <option value="CHECK_IN" th:text="#{cameras.role.in}">Check-in</option>
+                            <option value="CHECK_OUT" th:text="#{cameras.role.out}">Check-out</option>
+                            <option value="DUPLICATE" th:text="#{event.action.duplicate}">Repeat sighting</option>
+                            <option value="PENDING_REVIEW" th:text="#{event.action.pendingReview}">Awaiting review</option>
+                            <option value="NOT_RECOGNIZED" th:text="#{event.action.notRecognized}">Not recognized</option>
+                            <option value="LOW_SIMILARITY" th:text="#{event.action.lowSimilarity}">Low similarity</option>
+                            <option value="REJECTED" th:text="#{event.action.rejected}">Rejected</option>
+                        </select>
+                    </div>
+                    <div class="col-3">
                         <label class="form-label" th:text="#{faceMatches.filterSearch}">Employee name or ID</label>
                         <input type="text" class="form-control" id="filter-search"
                                th:placeholder="#{faceMatches.filterSearchPlaceholder}" placeholder="Search by name or ID...">
@@ -224,6 +237,7 @@
     function setupEventListeners() {
         document.getElementById('btn-refresh').addEventListener('click', () => loadMatches(0));
         document.getElementById('btn-apply-filters').addEventListener('click', () => loadMatches(0));
+        document.getElementById('filter-action').addEventListener('change', () => loadMatches(0));
         document.getElementById('btn-clear-filters').addEventListener('click', clearFilters);
         // Live search: reload (page 0) a short moment after the user stops typing.
         let searchTimer = null;
@@ -267,6 +281,7 @@
         const status = document.getElementById('filter-status').value;
         const minSimilarity = document.getElementById('filter-similarity').value;
         const search = document.getElementById('filter-search').value;
+        const action = document.getElementById('filter-action').value;
         const from = document.getElementById('filter-date-from').value;
         const to = document.getElementById('filter-date-to').value;
 
@@ -274,6 +289,7 @@
         if (status) params.append('status', status);
         if (minSimilarity) params.append('minSimilarity', minSimilarity);
         if (search && search.trim()) params.append('query', search.trim());
+        if (action) params.append('action', action);
         if (from) params.append('from', from + ':00');
         if (to) params.append('to', to + ':00');
         params.append('page', currentPage);
@@ -323,6 +339,8 @@
                                    match.similarity >= 80 ? 'similarity-medium' : 'similarity-low';
             const statusClass = 'status-' + match.status.toLowerCase();
             const photoUrl = '/api/face-matches/' + match.id + '/photo';
+            const displayName = app.localizedName(match.employeeName || match.personName, match.employeeNameKurdish, 'Unknown');
+            const photoName = displayName.replace(/[<>&'\"]/g, '');
 
             html += `
                 <div class="match-card ${selectedMatches.has(match.id) ? 'selected' : ''}" data-id="${match.id}">
@@ -331,19 +349,20 @@
                                ${selectedMatches.has(match.id) ? 'checked' : ''}
                                style="margin-top:5px;">
                         <img class="match-photo" src="${photoUrl}" loading="lazy"
-                             onclick="showPhoto('${photoUrl}', '${(match.personName || '').replace(/'/g, '')}', ${match.similarity})"
+                             onclick="showPhoto('${photoUrl}', '${photoName}', ${match.similarity})"
                              onerror="this.onerror=null;this.src='/images/no-photo.png'">
                         <div style="flex:1;">
                             <div style="display:flex;justify-content:space-between;align-items:flex-start;">
                                 <div>
-                                    <h4 style="margin:0 0 5px 0;">${match.personName || 'Unknown'}</h4>
+                                    <h4 style="margin:0 0 5px 0;">${app.escapeHtml(displayName)}</h4>
                                     <p style="margin:0;color:var(--hk-text-muted);font-size:13px;">
                                         ID: ${match.certificateNumber || 'N/A'} | 
-                                        Camera: ${match.cameraName || 'Unknown'} |
+                                        Camera: ${app.escapeHtml(match.cameraName || 'Unknown')}${match.cameraRole && match.cameraRole !== 'AUTO' ? ' (' + app.cameraRoleLabel(match.cameraRole) + ')' : ''} |
                                         PID: ${match.cameraPid || 'N/A'}
                                     </p>
                                 </div>
                                 <div style="text-align:right;">
+                                    ${app.attendanceActionBadge(match.attendanceAction)}
                                     <span class="similarity-badge ${similarityClass}">${match.similarity ? match.similarity.toFixed(1) + '%' : 'N/A'}</span>
                                     <span class="status-badge ${statusClass}" style="margin-left:5px;">${match.status}</span>
                                 </div>
@@ -406,7 +425,7 @@
     function showPhoto(url, name, similarity) {
         document.getElementById('preview-photo').src = url || '/images/no-photo.png';
         document.getElementById('photo-details').innerHTML = `
-            <p><strong>Name:</strong> ${name || 'Unknown'}</p>
+            <p><strong>Name:</strong> ${app.escapeHtml(name || 'Unknown')}</p>
             <p><strong>Similarity:</strong> ${similarity ? similarity.toFixed(1) + '%' : 'N/A'}</p>
         `;
         app.openModal('photo-modal');
@@ -424,7 +443,7 @@
                     data.data.forEach(emp => {
                         const option = document.createElement('option');
                         option.value = emp.employeeId;
-                        option.textContent = emp.fullName + ' (' + emp.employeeId + ')';
+                        option.textContent = app.displayName(emp) + ' (' + emp.employeeId + ')';
                         select.appendChild(option);
                     });
                 }
@@ -578,6 +597,7 @@
         document.getElementById('filter-date-to').value = '';
         document.getElementById('filter-similarity').value = '0';
         document.getElementById('filter-search').value = '';
+        document.getElementById('filter-action').value = '';
         loadMatches(0);
     }
 

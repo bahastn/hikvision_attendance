@@ -28,6 +28,9 @@ public interface FaceCaptureRepository extends JpaRepository<FaceCapture, Long> 
     List<FaceCapture> findExpiredForCleanup(@Param("now") LocalDateTime now,
                                             @Param("excluded") FaceCapture.ReviewStatus excluded);
 
+    /** The capture stored under this public image path, if its row still exists. */
+    java.util.Optional<FaceCapture> findFirstByImageUrl(String imageUrl);
+
     /** Captures in a given review state (e.g. PENDING_REVIEW), newest first. */
     List<FaceCapture> findByReviewStatusOrderByCapturedAtDesc(FaceCapture.ReviewStatus reviewStatus);
 }

@@ -1940,6 +1940,87 @@ select.form-control {
     inset-inline-end: 6px;
 }
 
+/* Angle slots (front / turned left / right / up / down) in the Face photos dialog */
+.face-pose-title {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--hk-text);
+    margin: 4px 0 8px;
+}
+
+.face-pose-slots {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 10px;
+    margin-bottom: 14px;
+}
+
+.face-pose-slot {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    padding: 8px;
+    border: 2px dashed var(--hk-border);
+    border-radius: 8px;
+    background: var(--hk-card-bg);
+    color: var(--hk-text);
+    cursor: pointer;
+    font: inherit;
+    transition: border-color 0.15s;
+}
+
+.face-pose-slot:hover {
+    border-color: var(--hk-primary, #e60012);
+}
+
+.face-pose-slot:disabled {
+    opacity: 0.55;
+    cursor: wait;
+}
+
+.face-pose-slot.filled {
+    border-style: solid;
+    border-color: var(--hk-success);
+}
+
+.face-pose-slot img,
+.face-pose-icon {
+    width: 100%;
+    aspect-ratio: 1 / 1;
+    object-fit: cover;
+    border-radius: 6px;
+    background: var(--hk-border);
+}
+
+.face-pose-icon {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 26px;
+    color: var(--hk-text-muted);
+}
+
+.face-pose-label {
+    font-size: 12px;
+    font-weight: 600;
+    text-align: center;
+}
+
+.face-pose-count {
+    font-size: 11px;
+    color: var(--hk-text-muted);
+}
+
+.face-pose-slot.filled .face-pose-count {
+    color: var(--hk-success);
+}
+
+.face-sample-pose {
+    background: var(--hk-border);
+    color: var(--hk-text);
+}
+
 /* Reason shown on a pending-review capture */
 .capture-note {
     white-space: normal;
@@ -2053,4 +2134,590 @@ select.form-control {
 
 tr.calibration-current td {
     font-weight: 600;
+}
+
+/* ==================== HR DASHBOARD ==================== */
+/* Soft pastel tints adapted from the theme status colours, used for the KPI cards. */
+:root {
+    --hk-blue-soft: rgba(30, 136, 229, 0.10);
+    --hk-green-soft: rgba(67, 160, 71, 0.12);
+    --hk-amber-soft: rgba(251, 140, 0, 0.12);
+    --hk-red-soft: rgba(229, 57, 53, 0.10);
+    --hk-purple: #7e57c2;
+    --hk-purple-soft: rgba(126, 87, 194, 0.12);
+    --hk-teal: #26a69a;
+    --hk-teal-soft: rgba(38, 166, 154, 0.12);
+    --hk-yellow: #fbc02d;
+}
+
+.dash-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 16px;
+    flex-wrap: wrap;
+}
+
+.dash-toolbar .dash-hint {
+    font-size: 12px;
+    color: var(--hk-text-muted);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+/* ---- KPI cards (static top row) ---- */
+.dash-kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+    gap: 16px;
+    margin-bottom: 20px;
+}
+
+.kpi-card {
+    border-radius: 12px;
+    padding: 18px;
+    background: var(--hk-card-bg);
+    border: 1px solid var(--hk-border);
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
+    transition: transform 0.15s ease, box-shadow 0.15s ease;
+    min-height: 120px;
+}
+
+.kpi-card:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12);
+}
+
+.kpi-card .kpi-icon {
+    width: 44px;
+    height: 44px;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 18px;
+    margin-bottom: 14px;
+}
+
+.kpi-card .kpi-label {
+    font-size: 13px;
+    color: var(--hk-text-muted);
+    margin: 0 0 4px 0;
+}
+
+.kpi-card .kpi-number {
+    font-size: 32px;
+    font-weight: 700;
+    line-height: 1.1;
+    color: var(--hk-text);
+    margin: 0;
+}
+
+.kpi-card .kpi-sub {
+    font-size: 12px;
+    color: var(--hk-text-muted);
+    margin-top: 6px;
+}
+
+.kpi-card .kpi-sub.up { color: var(--hk-success); }
+.kpi-card .kpi-sub.down { color: var(--hk-danger); }
+
+.kpi--blue   { background: var(--hk-blue-soft); }
+.kpi--green  { background: var(--hk-green-soft); }
+.kpi--amber  { background: var(--hk-amber-soft); }
+.kpi--red    { background: var(--hk-red-soft); }
+.kpi--purple { background: var(--hk-purple-soft); }
+.kpi--teal   { background: var(--hk-teal-soft); }
+
+.kpi--slate  { background: rgba(100, 116, 139, 0.10); }
+
+.kpi--blue   .kpi-icon { background: rgba(30, 136, 229, 0.18);  color: var(--hk-info); }
+.kpi--green  .kpi-icon { background: rgba(67, 160, 71, 0.20);   color: var(--hk-success); }
+.kpi--amber  .kpi-icon { background: rgba(251, 140, 0, 0.20);   color: var(--hk-warning); }
+.kpi--red    .kpi-icon { background: rgba(229, 57, 53, 0.18);   color: var(--hk-danger); }
+.kpi--purple .kpi-icon { background: rgba(126, 87, 194, 0.20);  color: var(--hk-purple); }
+.kpi--teal   .kpi-icon { background: rgba(38, 166, 154, 0.20);  color: var(--hk-teal); }
+.kpi--slate  .kpi-icon { background: rgba(100, 116, 139, 0.18); color: #475569; }
+
+/* Clickable status tiles link to the report list of the employees behind the number. */
+.kpi-clickable { cursor: pointer; }
+.kpi-clickable:hover { box-shadow: 0 6px 16px rgba(0, 0, 0, 0.16); }
+.kpi-clickable:focus-visible { outline: 2px solid var(--hk-info); outline-offset: 2px; }
+.kpi-clickable::after {
+    content: "\f0a9"; /* fa arrow-circle-right */
+    font-family: "Font Awesome 6 Free"; font-weight: 900;
+    position: absolute; top: 14px; inset-inline-end: 14px;
+    font-size: 13px; opacity: 0; transition: opacity 0.15s ease; color: var(--hk-text-muted);
+}
+.kpi-clickable { position: relative; }
+.kpi-clickable:hover::after { opacity: 0.6; }
+
+/* ---- Draggable widget grid ---- */
+.grid-stack {
+    background: transparent;
+    margin: 0 -8px;
+}
+
+.grid-stack-item-content {
+    inset: 0;
+    overflow: visible;
+}
+
+.dash-widget {
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    margin-bottom: 0;
+}
+
+.dash-widget .card-header {
+    cursor: default;
+}
+
+.dash-widget .card-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: auto;
+}
+
+.drag-handle {
+    cursor: move;
+    color: var(--hk-text-muted);
+    opacity: 0.55;
+    margin-inline-end: 8px;
+    font-size: 14px;
+    display: inline-flex;
+    align-items: center;
+}
+
+.drag-handle:hover { opacity: 1; }
+
+.dash-widget .card-title {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+}
+
+.dash-widget .widget-filters {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+}
+
+.dash-widget .widget-filters select.form-control {
+    width: auto;
+    min-width: 110px;
+    padding: 4px 8px;
+    font-size: 12px;
+}
+
+/* Gridstack drag/resize visuals, themed. */
+.grid-stack > .grid-stack-item > .ui-resizable-handle { filter: none; }
+.grid-stack-item.ui-draggable-dragging .card {
+    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.18);
+}
+.grid-stack .grid-stack-placeholder > .placeholder-content {
+    border: 2px dashed var(--hk-accent);
+    border-radius: 12px;
+    background: rgba(243, 156, 18, 0.06);
+}
+
+/* ---- Chart wrapper (responsive canvas inside a flexible card) ---- */
+.chart-wrap {
+    position: relative;
+    flex: 1 1 auto;
+    min-height: 0;
+    width: 100%;
+}
+
+.chart-wrap canvas {
+    position: absolute;
+    inset: 0;
+}
+
+/* ---- HR Quick Access ---- */
+.quick-access-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 12px;
+    width: 100%;
+}
+
+.quick-access-btn {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    padding: 16px 8px;
+    border-radius: 10px;
+    border: 1px solid var(--hk-border);
+    background: var(--hk-input-bg);
+    color: var(--hk-text);
+    text-decoration: none;
+    transition: all 0.15s ease;
+    text-align: center;
+}
+
+.quick-access-btn:hover {
+    border-color: var(--hk-accent);
+    background: rgba(243, 156, 18, 0.08);
+    transform: translateY(-2px);
+}
+
+.quick-access-btn i {
+    font-size: 22px;
+    color: var(--hk-accent);
+}
+
+.quick-access-btn span {
+    font-size: 12px;
+    font-weight: 500;
+}
+
+/* ---- Empty states ---- */
+.dash-empty {
+    flex: 1 1 auto;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    color: var(--hk-text-muted);
+    font-size: 13px;
+    text-align: center;
+    padding: 20px;
+}
+
+.dash-empty i { font-size: 26px; opacity: 0.5; }
+.dash-empty.success i { color: var(--hk-success); opacity: 1; }
+
+/* ---- Attention banner ---- */
+.dash-attention {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+    color: var(--hk-warning);
+    margin-top: 10px;
+}
+
+/* ---- Top late arrivals + realtime monitoring lists ---- */
+.dash-list { width: 100%; }
+
+.dash-person-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 10px 4px;
+    border-bottom: 1px solid var(--hk-border);
+}
+
+.dash-person-row:last-child { border-bottom: none; }
+
+.dash-person-row .avatar {
+    width: 38px;
+    height: 38px;
+    border-radius: 50%;
+    object-fit: cover;
+    background: var(--hk-input-bg);
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--hk-text-muted);
+    font-size: 14px;
+    overflow: hidden;
+}
+
+.dash-person-row .avatar img { width: 100%; height: 100%; object-fit: cover; }
+
+.dash-person-row .meta { flex: 1; min-width: 0; }
+.dash-person-row .meta .name { font-size: 13px; font-weight: 600; color: var(--hk-text); }
+.dash-person-row .meta .sub { font-size: 11px; color: var(--hk-text-muted); }
+.dash-person-row .when { font-size: 12px; color: var(--hk-danger); white-space: nowrap; }
+
+.view-all-link {
+    display: inline-block;
+    margin-top: 10px;
+    font-size: 13px;
+    color: var(--hk-info);
+    text-decoration: none;
+    font-weight: 500;
+}
+.view-all-link:hover { text-decoration: underline; }
+
+/* ---- HR Overview: document expiry cards ---- */
+.doc-expiry-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    gap: 14px;
+    width: 100%;
+}
+
+.doc-expiry-card {
+    border: 1px solid var(--hk-border);
+    border-radius: 10px;
+    padding: 14px;
+    background: var(--hk-card-bg);
+}
+
+.doc-expiry-card .de-title { font-size: 12px; color: var(--hk-text-muted); margin-bottom: 10px; }
+.doc-expiry-card .de-title strong { color: var(--hk-text); }
+.doc-expiry-card .de-row { display: flex; align-items: center; gap: 10px; }
+.doc-expiry-card .de-icon { font-size: 22px; color: var(--hk-warning); position: relative; }
+.doc-expiry-card .de-count { font-size: 26px; font-weight: 700; color: var(--hk-text); }
+.doc-expiry-card .de-link { font-size: 12px; color: var(--hk-info); text-decoration: none; margin-inline-start: auto; }
+
+.hr-overview-split {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 16px;
+    margin-top: 16px;
+}
+
+.hr-overview-split h4 {
+    font-size: 14px;
+    margin: 0 0 10px 0;
+    color: var(--hk-text);
+}
+
+@media (max-width: 992px) {
+    .hr-overview-split { grid-template-columns: 1fr; }
+}
+
+/* ==========================================================================
+   Dashboard: attendance by group (compact status tile rows)
+   One .dg-row per employee group (light background + accent stripe, colours set
+   inline via --dg-bg / --dg-accent from the shared 8-colour group palette), then a
+   neutral .dg-row--all totals row. Each row holds 7 small .kpi-card.kpi-sm tiles
+   that link to /reports?group=..&status=..&auto=1. Logical properties keep RTL working.
+   ========================================================================== */
+.dash-groups {
+    margin-bottom: 20px;
+}
+
+.dash-groups-title {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 16px;
+    font-weight: 700;
+    color: var(--hk-text);
+    margin: 0 0 10px 0;
+}
+
+.dash-groups-title > i { color: var(--hk-accent); }
+
+.dash-groups-date {
+    margin-inline-start: auto;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--hk-text-muted);
+    direction: ltr;
+    unicode-bidi: isolate;
+}
+
+.dash-group-rows {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.dg-placeholder {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    padding: 18px;
+    color: var(--hk-text-muted);
+    font-size: 13px;
+    background: var(--hk-card-bg);
+    border: 1px dashed var(--hk-border);
+    border-radius: 10px;
+}
+
+.dg-row {
+    --dg-bg: #F1F3F6;
+    --dg-accent: #56657A;
+    background: var(--dg-bg);
+    border: 1px solid rgba(0, 0, 0, 0.05);
+    border-inline-start: 5px solid var(--dg-accent);
+    border-radius: 10px;
+    padding: 8px 10px 10px;
+}
+
+.dg-row--all {
+    --dg-bg: var(--hk-card-bg);
+    --dg-accent: var(--hk-text);
+    border: 1px solid var(--hk-border);
+    border-inline-start: 5px solid var(--dg-accent);
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
+}
+
+.dg-head {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px 10px;
+    margin-bottom: 8px;
+    min-width: 0;
+}
+
+.dg-name {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--hk-text);
+    min-width: 0;
+}
+
+.dg-name > i { color: var(--dg-accent); }
+
+.dg-name > span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: 360px;
+}
+
+.dg-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 11px;
+    color: var(--hk-text-muted);
+    background: rgba(255, 255, 255, 0.7);
+    border: 1px solid rgba(0, 0, 0, 0.06);
+    border-radius: 999px;
+    padding: 2px 8px;
+    white-space: nowrap;
+}
+
+.dg-report-link {
+    margin-inline-start: auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--dg-accent);
+    background: #fff;
+    border: 1px solid var(--dg-accent);
+    border-radius: 6px;
+    padding: 3px 9px;
+    text-decoration: none;
+    white-space: nowrap;
+    transition: background 0.15s ease, color 0.15s ease;
+}
+
+.dg-report-link:hover,
+.dg-report-link:focus-visible {
+    background: var(--dg-accent);
+    color: #fff;
+    text-decoration: none;
+}
+
+.dg-tiles {
+    display: grid;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    gap: 8px;
+}
+
+/* Compact tile: icon on the inline-start side, label / number / sub stacked next to it.
+   Tiles get a white base under the soft status tint so they stay readable on any row colour. */
+.dg-tiles .kpi-card.kpi-sm {
+    --kpi-soft: rgba(0, 0, 0, 0.03);
+    background: linear-gradient(var(--kpi-soft), var(--kpi-soft)), #fff;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 10px;
+    min-height: 68px;
+    border-radius: 9px;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.06);
+    color: inherit;
+    text-decoration: none;
+    min-width: 0;
+}
+
+.dg-tiles .kpi-sm.kpi--blue   { --kpi-soft: var(--hk-blue-soft); }
+.dg-tiles .kpi-sm.kpi--green  { --kpi-soft: var(--hk-green-soft); }
+.dg-tiles .kpi-sm.kpi--amber  { --kpi-soft: var(--hk-amber-soft); }
+.dg-tiles .kpi-sm.kpi--red    { --kpi-soft: var(--hk-red-soft); }
+.dg-tiles .kpi-sm.kpi--purple { --kpi-soft: var(--hk-purple-soft); }
+.dg-tiles .kpi-sm.kpi--teal   { --kpi-soft: var(--hk-teal-soft); }
+.dg-tiles .kpi-sm.kpi--slate  { --kpi-soft: rgba(100, 116, 139, 0.10); }
+
+.dg-tiles .kpi-card.kpi-sm:hover {
+    transform: translateY(-1px);
+    box-shadow: 0 4px 10px rgba(0, 0, 0, 0.12);
+    text-decoration: none;
+}
+
+.dg-tiles .kpi-card.kpi-sm .kpi-icon {
+    flex: 0 0 auto;
+    width: 30px;
+    height: 30px;
+    font-size: 13px;
+    margin: 0;
+}
+
+.dg-tiles .kpi-sm .kpi-body {
+    min-width: 0;
+    flex: 1 1 auto;
+}
+
+.dg-tiles .kpi-card.kpi-sm .kpi-label {
+    font-size: 11px;
+    line-height: 1.25;
+    margin: 0 0 1px 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    padding-inline-end: 12px; /* room for the hover arrow */
+}
+
+.dg-tiles .kpi-card.kpi-sm .kpi-number {
+    font-size: 20px;
+    line-height: 1.15;
+}
+
+.dg-tiles .kpi-card.kpi-sm .kpi-sub {
+    font-size: 10px;
+    margin-top: 1px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.dg-tiles .kpi-sm.kpi-clickable::after {
+    top: 6px;
+    inset-inline-end: 7px;
+    font-size: 11px;
+}
+
+/* The arrow points right; mirror it in RTL so it points along the reading direction. */
+[dir="rtl"] .dg-tiles .kpi-sm.kpi-clickable::after {
+    transform: scaleX(-1);
+}
+
+.dg-tiles .kpi-sm.kpi-clickable:focus-visible {
+    outline: 2px solid var(--dg-accent);
+    outline-offset: 2px;
+}
+
+@media (max-width: 1100px) {
+    .dg-tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+
+@media (max-width: 640px) {
+    .dg-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .dg-name > span { max-width: 200px; }
 }

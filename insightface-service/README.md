@@ -31,7 +31,10 @@ Java checks the face quality, compares it with every employee's photos and decid
 
 ## Requirements
 
-- Python 3.9–3.11
+- Python 3.9–3.12 (tested with 3.12 on Windows). Newer versions such as 3.15 have no
+  `insightface`/`onnxruntime` packages yet — on Windows create the venv with `py -3.12 -m venv .venv`.
+- On Windows, installing `insightface` compiles a small C++ part: the "Visual Studio Build Tools"
+  (C++ workload) must be installed.
 - See `requirements.txt`
 
 ## Setup

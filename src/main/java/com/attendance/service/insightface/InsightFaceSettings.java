@@ -65,6 +65,14 @@ public class InsightFaceSettings {
     @Value("${insightface.sample.max-pitch:30}")
     private double sampleMaxPitch;
 
+    /** Max head turn for photos uploaded as "turned left/right" (side views need more than max-yaw). */
+    @Value("${insightface.sample.side-max-yaw:65}")
+    private double sampleSideMaxYaw;
+
+    /** Max head tilt for photos uploaded as "looking up/down". */
+    @Value("${insightface.sample.updown-max-pitch:45}")
+    private double sampleUpDownMaxPitch;
+
     @Value("${insightface.sample.min-blur:2.0}")
     private double sampleMinBlur;
 
@@ -161,6 +169,26 @@ public class InsightFaceSettings {
 
     public FaceQuality.Policy samplePolicy() {
         return new FaceQuality.Policy(sampleMinDetScore, sampleMinFaceSize, sampleMaxYaw, sampleMaxPitch, sampleMinBlur);
+    }
+
+    /**
+     * Quality rules for an uploaded photo of the given pose: side photos may be turned up to
+     * side-max-yaw, up/down photos tilted up to updown-max-pitch; the other rules are unchanged.
+     */
+    public FaceQuality.Policy samplePolicy(com.attendance.entity.EmployeeFaceSample.Pose pose) {
+        double maxYaw = sampleMaxYaw;
+        double maxPitch = sampleMaxPitch;
+        if (pose == com.attendance.entity.EmployeeFaceSample.Pose.LEFT
+                || pose == com.attendance.entity.EmployeeFaceSample.Pose.RIGHT) {
+            maxYaw = Math.max(sampleMaxYaw, sampleSideMaxYaw);
+        } else if (pose == com.attendance.entity.EmployeeFaceSample.Pose.UP
+                || pose == com.attendance.entity.EmployeeFaceSample.Pose.DOWN) {
+            maxPitch = Math.max(sampleMaxPitch, sampleUpDownMaxPitch);
+        } else if (pose == com.attendance.entity.EmployeeFaceSample.Pose.AUTO) {
+            maxYaw = Math.max(sampleMaxYaw, sampleSideMaxYaw);
+            maxPitch = Math.max(sampleMaxPitch, sampleUpDownMaxPitch);
+        }
+        return new FaceQuality.Policy(sampleMinDetScore, sampleMinFaceSize, maxYaw, maxPitch, sampleMinBlur);
     }
 
     public FaceQuality.Policy learnPolicy() {

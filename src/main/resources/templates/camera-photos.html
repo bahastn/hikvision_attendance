@@ -1,0 +1,1077 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org" th:replace="~{layout :: layout(~{::sidebar})}">
+<head>
+    <title th:text="#{page.cameraPhotos}">Camera Photos</title>
+</head>
+<body>
+<div th:fragment="sidebar">
+    <style>
+        .cp-filter-panel {
+            background: #f8f9fa;
+            padding: 6px 12px;
+            border-radius: 8px;
+            margin-bottom: 12px;
+        }
+        .cp-filter-panel .row > div { margin-bottom: 6px; }
+        .cp-filter-panel .form-label { margin-bottom: 2px; }
+        /* Last / running sync as small tiles in the card header (instead of a title). */
+        .cp-tiles { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+        .cp-tile {
+            display: inline-flex; align-items: center; gap: 6px;
+            padding: 4px 10px; border-radius: 6px; font-size: 12px; line-height: 1.4;
+            background: #f0f7ff; border: 1px solid #d6e6f7; color: var(--hk-text-muted); white-space: nowrap;
+        }
+        .cp-tile strong { color: var(--hk-text); }
+        .cp-tile.cp-tile-state { background: #eef7f0; border-color: #cde8d3; color: #17692b; font-weight: 600; }
+        .cp-tile.cp-tile-state.running { background: #fff6e5; border-color: #f6dcaa; color: #9a5b00; }
+        .cp-tile.cp-tile-fail strong { color: var(--hk-danger); }
+        /* Dates / times in a Latin font: the Kurdish font draws ':' and '-' as ',' and '_'. */
+        .cp-ltr { font-family: 'Segoe UI', Tahoma, Arial, sans-serif; direction: ltr; unicode-bidi: isolate; display: inline-block; }
+        .cp-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+            gap: 15px;
+        }
+        .cp-card {
+            border: 1px solid var(--hk-border);
+            border-radius: 8px;
+            background: white;
+            overflow: hidden;
+            cursor: pointer;
+            transition: box-shadow 0.2s;
+            display: flex;
+            flex-direction: column;
+        }
+        /* Faces the camera matched to an employee get a light blue frame. */
+        .cp-card.cp-matched { border: 3px solid #a9d3f5; }
+        .cp-dir {
+            display: inline-flex; align-items: center; gap: 5px;
+            padding: 2px 8px; border-radius: 4px; font-size: 11px; font-weight: bold;
+        }
+        .cp-dir-badge-in { background: #d9f5df; color: #17692b; }
+        .cp-dir-badge-out { background: #fde0e0; color: #8f1d1d; }
+        .cp-dir-badge-auto { background: #eceff1; color: #546e7a; }
+        .cp-thumb .cp-dir { position: absolute; bottom: 8px; inset-inline-start: 8px; }
+        .cp-actions { padding: 0 12px 12px; margin-top: auto; display: flex; flex-direction: column; gap: 6px; }
+        .cp-actions .btn { width: 100%; font-size: 12px; padding: 6px 8px; }
+        .cp-added { font-size: 12px; color: #17692b; font-weight: 600; text-align: center; padding: 6px 0; }
+        .cp-emp-list { width: 100%; min-height: 220px; }
+        .cp-emp-list option { padding: 4px 6px; }
+        .cp-card:hover { box-shadow: 0 2px 8px rgba(0,0,0,0.1); }
+        .cp-card:focus { outline: 2px solid var(--hk-primary); outline-offset: 1px; }
+        .cp-thumb {
+            position: relative;
+            width: 100%;
+            aspect-ratio: 1 / 1;
+            background: #eef0f2;
+        }
+        .cp-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+        .cp-noimg {
+            width: 100%; height: 100%;
+            display: flex; align-items: center; justify-content: center;
+            color: var(--hk-text-muted); font-size: 28px;
+        }
+        .cp-badge {
+            padding: 3px 8px;
+            border-radius: 4px;
+            font-size: 11px;
+            font-weight: bold;
+            text-transform: uppercase;
+        }
+        .cp-known { background: #d4edda; color: #155724; }
+        .cp-unknown { background: #f8d7da; color: #721c24; }
+        .cp-info { padding: 10px 12px; font-size: 12px; color: var(--hk-text-muted); line-height: 1.6; }
+        .cp-name { font-size: 14px; font-weight: 600; color: var(--hk-text); margin-bottom: 2px;
+                   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .cp-line { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .cp-similarity { float: inline-end; font-weight: bold; }
+        .cp-pager {
+            margin-top: 20px;
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: space-between;
+            align-items: center;
+            gap: 10px;
+        }
+        .cp-pages { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+        .cp-pages .btn.active { background: var(--hk-primary); color: white; border-color: var(--hk-primary); }
+        .cp-total { font-size: 13px; color: var(--hk-text-muted); }
+        .cp-empty { text-align: center; padding: 50px 20px; color: var(--hk-text-muted); }
+        .cp-modal-images { display: flex; flex-wrap: wrap; gap: 15px; justify-content: center; }
+        .cp-modal-images figure { margin: 0; flex: 1 1 280px; max-width: 420px; text-align: center; }
+        .cp-modal-images img { max-width: 100%; max-height: 60vh; border-radius: 8px; }
+        .cp-modal-images figcaption { font-size: 12px; color: var(--hk-text-muted); margin-top: 6px; }
+        .cp-modal-images .cp-noimg { height: 200px; border-radius: 8px; background: #eef0f2; font-size: 14px; flex-direction: column; gap: 8px; }
+        .cp-details { margin-top: 15px; display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 6px 15px; font-size: 13px; }
+        .cp-details strong { color: var(--hk-text); }
+        @media (max-width: 900px) {
+            .cp-filter-panel .col-3, .cp-filter-panel .col-6 { flex: 0 0 50%; max-width: 50%; }
+        }
+        @media (max-width: 560px) {
+            .cp-filter-panel .col-3, .cp-filter-panel .col-6 { flex: 0 0 100%; max-width: 100%; }
+        }
+    </style>
+
+    <!-- Pending verification: uncertain InsightFace suggestions awaiting a human decision.
+         Hidden until there is at least one pending item. (Filled by app.js.) -->
+    <div class="card" id="pending-review-card" style="display:none;margin-bottom:20px;">
+        <div class="card-header">
+            <span class="card-title">
+                <i class="fas fa-user-check icon-spacing"></i>
+                <span th:text="#{faceLibrary.pendingReview.title}">Pending Verification</span>
+                <span class="badge badge-late" id="pending-review-count" style="margin-inline-start:8px;">0</span>
+            </span>
+        </div>
+        <div class="card-body">
+            <div class="alert alert-warning" style="margin-bottom:15px;">
+                <i class="fas fa-triangle-exclamation"></i>
+                <span th:text="#{faceLibrary.pendingReview.subtitle}">These captures need a decision. Confirm to record attendance, or reject to dismiss.</span>
+            </div>
+            <div id="pending-review-grid" class="face-capture-grid"></div>
+        </div>
+    </div>
+
+    <div class="card">
+        <div class="card-header">
+            <!-- Last / running sync (filled by renderStatus); no title, the top bar already shows it. -->
+            <div class="cp-tiles" id="cp-tiles">
+                <span class="cp-tile cp-tile-state" id="cp-t-state">
+                    <i class="fas fa-check-circle" id="cp-t-state-icon"></i>
+                    <span id="cp-t-state-text" th:text="#{cameraPhotos.lastRun}">Last run</span>
+                </span>
+                <span class="cp-tile"><span th:text="#{cameraPhotos.progressCameras}">Cameras</span> <strong id="cp-p-cameras">-</strong></span>
+                <span class="cp-tile"><span th:text="#{cameraPhotos.progressFound}">Found</span> <strong id="cp-p-found">-</strong></span>
+                <span class="cp-tile"><span th:text="#{cameraPhotos.progressDownloaded}">Downloaded</span> <strong id="cp-p-downloaded">-</strong></span>
+                <span class="cp-tile"><span th:text="#{cameraPhotos.progressSkipped}">Already saved</span> <strong id="cp-p-skipped">-</strong></span>
+                <span class="cp-tile cp-tile-fail"><span th:text="#{cameraPhotos.progressFailed}">Failed</span> <strong id="cp-p-failed">-</strong></span>
+            </div>
+            <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;">
+                <button class="btn btn-secondary" id="cp-btn-refresh" type="button">
+                    <i class="fas fa-redo"></i> <span th:text="#{common.refresh}">Refresh</span>
+                </button>
+                <select class="form-control" id="cp-sync-range" style="width:auto;"
+                        th:title="#{cameraPhotos.syncRange}" title="How far back to download">
+                    <option value="24" selected th:text="#{cameraPhotos.syncRange24h}">Last 24 hours</option>
+                    <option value="168" th:text="#{cameraPhotos.syncRange7d}">Last 7 days</option>
+                    <option value="720" th:text="#{cameraPhotos.syncRange30d}">Last 30 days</option>
+                    <option value="0" th:text="#{cameraPhotos.syncRangeAll}">All photos on the cameras</option>
+                </select>
+                <button class="btn btn-primary" id="cp-btn-sync" type="button">
+                    <i class="fas fa-cloud-download-alt"></i> <span id="cp-btn-sync-label" th:text="#{cameraPhotos.syncNow}">Download from cameras</span>
+                </button>
+            </div>
+        </div>
+        <div class="card-body">
+            <!-- Filters -->
+            <div class="cp-filter-panel">
+                <div class="row">
+                    <div class="col-3">
+                        <label class="form-label" for="cp-filter-from" th:text="#{cameraPhotos.filterFrom}">From</label>
+                        <input type="datetime-local" class="form-control" id="cp-filter-from">
+                    </div>
+                    <div class="col-3">
+                        <label class="form-label" for="cp-filter-to" th:text="#{cameraPhotos.filterTo}">To</label>
+                        <input type="datetime-local" class="form-control" id="cp-filter-to">
+                    </div>
+                    <div class="col-3">
+                        <label class="form-label" for="cp-filter-status" th:text="#{cameraPhotos.filterStatus}">Status</label>
+                        <select class="form-control" id="cp-filter-status">
+                            <option value="all" th:text="#{common.all}">All</option>
+                            <option value="known" th:text="#{cameraPhotos.known}">Known</option>
+                            <option value="unknown" th:text="#{cameraPhotos.unknown}">Unknown</option>
+                        </select>
+                    </div>
+                    <div class="col-3">
+                        <label class="form-label" for="cp-filter-camera" th:text="#{cameraPhotos.filterCamera}">Camera</label>
+                        <select class="form-control" id="cp-filter-camera">
+                            <option value="" th:text="#{common.all}">All</option>
+                            <option th:each="cam : ${cameras}" th:value="${cam.id}" th:text="${cam.cameraName}">Camera</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="row">
+                    <div class="col-3">
+                        <label class="form-label" for="cp-filter-direction" th:text="#{cameraPhotos.filterDirection}">Check-in / Check-out</label>
+                        <select class="form-control" id="cp-filter-direction">
+                            <option value="" th:text="#{common.all}">All</option>
+                            <option value="CHECK_IN" th:text="#{cameraPhotos.checkIn}">Check-in</option>
+                            <option value="CHECK_OUT" th:text="#{cameraPhotos.checkOut}">Check-out</option>
+                            <option value="AUTO" th:text="#{cameraPhotos.directionAuto}">Automatic camera</option>
+                        </select>
+                    </div>
+                    <div class="col-3">
+                        <label class="form-label" for="cp-filter-name" th:text="#{cameraPhotos.filterName}">Name</label>
+                        <input type="text" class="form-control" id="cp-filter-name"
+                               th:placeholder="#{cameraPhotos.filterNamePlaceholder}" placeholder="Search by name...">
+                    </div>
+                    <div class="col-3">
+                        <label class="form-label" for="cp-filter-empid" th:text="#{cameraPhotos.filterEmployeeId}">Employee ID</label>
+                        <input type="text" class="form-control" id="cp-filter-empid"
+                               th:placeholder="#{cameraPhotos.filterEmployeeIdPlaceholder}" placeholder="Search by employee ID...">
+                    </div>
+                    <div class="col-3" style="display:flex;align-items:flex-end;gap:10px;">
+                        <button class="btn btn-primary" id="cp-btn-apply" type="button">
+                            <i class="fas fa-filter"></i> <span th:text="#{common.apply}">Apply</span>
+                        </button>
+                        <button class="btn btn-secondary" id="cp-btn-reset" type="button">
+                            <i class="fas fa-times"></i> <span th:text="#{cameraPhotos.reset}">Reset</span>
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Photos -->
+            <div id="cp-container">
+                <div class="cp-empty">
+                    <i class="fas fa-spinner fa-spin fa-2x"></i>
+                    <p th:text="#{common.loading}">Loading...</p>
+                </div>
+            </div>
+
+            <!-- Pagination -->
+            <div class="cp-pager">
+                <div class="cp-total" id="cp-total"></div>
+                <div class="cp-pages" id="cp-pages"></div>
+                <div style="display:flex;align-items:center;gap:8px;">
+                    <label class="cp-total" for="cp-page-size" th:text="#{cameraPhotos.pageSize}">Per page</label>
+                    <select class="form-control" id="cp-page-size" style="width:auto;">
+                        <option value="24" selected>24</option>
+                        <option value="48">48</option>
+                        <option value="96">96</option>
+                    </select>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Photo details modal -->
+    <div class="modal-overlay" id="cp-photo-modal">
+        <div class="modal" style="max-width:900px;width:95%;">
+            <div class="modal-header">
+                <h3 th:text="#{cameraPhotos.detailsTitle}">Photo details</h3>
+                <button class="modal-close" type="button" id="cp-modal-close">&times;</button>
+            </div>
+            <div class="modal-body">
+                <div class="cp-modal-images" id="cp-modal-images"></div>
+                <div class="cp-details" id="cp-modal-details"></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- InsightFace status and threshold calibration. Hidden while InsightFace is disabled. (Filled by app.js.) -->
+    <div class="card" id="insightface-card" style="display:none;margin-top:20px;">
+        <div class="card-header">
+            <span class="card-title">
+                <i class="fas fa-chart-column icon-spacing"></i><span th:text="#{calibration.title}">Recognition accuracy (InsightFace)</span>
+            </span>
+            <button class="btn btn-secondary" id="btn-run-calibration" type="button">
+                <i class="fas fa-flask"></i> <span th:text="#{calibration.run}">Analyse thresholds</span>
+            </button>
+        </div>
+        <div class="card-body">
+            <div id="insightface-status" class="calibration-status"></div>
+            <p style="color:var(--hk-text-muted);font-size:13px;margin:10px 0;" th:text="#{calibration.hint}">Measures how similar photos of the same person are, compared with photos of different people, and recommends thresholds.</p>
+            <div id="calibration-result"></div>
+        </div>
+    </div>
+
+    <!-- Add as employee modal -->
+    <div class="modal-overlay" id="cp-enroll-modal">
+        <div class="modal">
+            <div class="modal-header">
+                <h3 th:text="#{employees.modal.add}">Add Employee</h3>
+                <button class="modal-close" type="button" id="cp-enroll-close">&times;</button>
+            </div>
+            <form id="cp-enroll-form">
+                <div class="modal-body">
+                    <div class="row">
+                        <div class="col-6">
+                            <div class="form-group" style="text-align:center;">
+                                <img id="cp-enroll-preview" class="capture-preview" src="" alt="">
+                                <div class="capture-preview-label" th:text="#{faceLibrary.selectedPhoto}">Selected photo</div>
+                            </div>
+                        </div>
+                        <div class="col-6">
+                            <div class="form-group">
+                                <label class="form-label" th:text="#{faceLibrary.selectCameras}">Push to cameras</label>
+                                <div id="cp-enroll-cameras" class="camera-check-list"></div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="row">
+                        <div class="col-4">
+                            <div class="form-group">
+                                <label class="form-label" for="cp-emp-id" th:text="#{employees.form.employeeId}">Employee ID *</label>
+                                <input type="text" class="form-control" id="cp-emp-id" required>
+                            </div>
+                        </div>
+                        <div class="col-4">
+                            <div class="form-group">
+                                <label class="form-label" for="cp-emp-name" th:text="#{employees.form.fullName}">Full Name *</label>
+                                <input type="text" class="form-control" id="cp-emp-name" required>
+                            </div>
+                        </div>
+                        <div class="col-4">
+                            <div class="form-group">
+                                <label class="form-label" for="cp-emp-name-kurdish" th:text="#{employees.form.fullNameKurdish}">Full Name (Kurdish)</label>
+                                <input type="text" class="form-control" id="cp-emp-name-kurdish" dir="rtl" lang="ckb" maxlength="255">
+                            </div>
+                        </div>
+                    </div>
+                    <div class="row">
+                        <div class="col-4">
+                            <div class="form-group">
+                                <label class="form-label" for="cp-emp-dept" th:text="#{employees.form.department}">Department</label>
+                                <input type="text" class="form-control" id="cp-emp-dept">
+                            </div>
+                        </div>
+                        <div class="col-4">
+                            <div class="form-group">
+                                <label class="form-label" for="cp-emp-position" th:text="#{employees.form.position}">Position</label>
+                                <input type="text" class="form-control" id="cp-emp-position">
+                            </div>
+                        </div>
+                        <div class="col-4">
+                            <div class="form-group">
+                                <label class="form-label" for="cp-emp-category" th:text="#{employees.form.category}">Category *</label>
+                                <select class="form-control" id="cp-emp-category" required>
+                                    <option value="EMPLOYEE" th:text="#{employees.category.employee}">Employee</option>
+                                    <option value="MANAGER" th:text="#{employees.category.manager}">Manager</option>
+                                    <option value="ADVISER" th:text="#{employees.category.adviser}">Adviser</option>
+                                </select>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="row">
+                        <div class="col-6">
+                            <div class="form-group">
+                                <label class="form-label" for="cp-emp-email" th:text="#{employees.form.email}">Email</label>
+                                <input type="email" class="form-control" id="cp-emp-email">
+                            </div>
+                        </div>
+                        <div class="col-6">
+                            <div class="form-group">
+                                <label class="form-label" for="cp-emp-phone" th:text="#{employees.form.phone}">Phone</label>
+                                <input type="text" class="form-control" id="cp-emp-phone">
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" id="cp-enroll-cancel" th:text="#{employees.form.cancel}">Cancel</button>
+                    <button type="submit" class="btn btn-primary" id="cp-enroll-save" th:text="#{faceLibrary.saveEmployee}">Save Employee</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Record attendance from an unmatched photo -->
+    <div class="modal-overlay" id="cp-att-modal">
+        <div class="modal">
+            <div class="modal-header">
+                <h3 th:text="#{cameraPhotos.attendanceTitle}">Record attendance from this photo</h3>
+                <button class="modal-close" type="button" id="cp-att-close">&times;</button>
+            </div>
+            <form id="cp-att-form">
+                <div class="modal-body">
+                    <div class="row">
+                        <div class="col-4">
+                            <div class="form-group" style="text-align:center;">
+                                <img id="cp-att-preview" class="capture-preview" src="" alt="">
+                                <div class="capture-preview-label" id="cp-att-when"></div>
+                            </div>
+                        </div>
+                        <div class="col-8">
+                            <p style="font-size:13px;color:var(--hk-text-muted);margin-bottom:10px;" th:text="#{cameraPhotos.attendanceHint}">The camera could not match this face. Choose who it is.</p>
+                            <div class="form-group">
+                                <label class="form-label" for="cp-att-search" th:text="#{cameraPhotos.selectEmployee}">Employee</label>
+                                <input type="text" class="form-control" id="cp-att-search" autocomplete="off"
+                                       th:placeholder="#{cameraPhotos.searchEmployee}" placeholder="Search by name or employee ID...">
+                                <select class="form-control cp-emp-list" id="cp-att-employee" size="8" required style="margin-top:6px;"></select>
+                            </div>
+                            <div class="form-group">
+                                <label class="form-label" for="cp-att-direction" th:text="#{cameraPhotos.filterDirection}">Check-in / Check-out</label>
+                                <select class="form-control" id="cp-att-direction">
+                                    <option value="" th:text="#{cameraPhotos.directionFromCamera}">By the camera's role</option>
+                                    <option value="IN" th:text="#{cameraPhotos.checkIn}">Check-in</option>
+                                    <option value="OUT" th:text="#{cameraPhotos.checkOut}">Check-out</option>
+                                </select>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" id="cp-att-cancel" th:text="#{employees.form.cancel}">Cancel</button>
+                    <button type="submit" class="btn btn-success" id="cp-att-save">
+                        <i class="fas fa-user-check"></i> <span th:text="#{cameraPhotos.recordAttendance}">Record attendance</span>
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+<script th:inline="javascript">
+    window.cpI18n = {
+        known: /*[[#{cameraPhotos.known}]]*/ 'Known',
+        unknown: /*[[#{cameraPhotos.unknown}]]*/ 'Unknown',
+        unknownPerson: /*[[#{cameraPhotos.unknownPerson}]]*/ 'Unknown person',
+        employeeId: /*[[#{cameraPhotos.employeeId}]]*/ 'Employee ID',
+        camera: /*[[#{cameraPhotos.camera}]]*/ 'Camera',
+        date: /*[[#{cameraPhotos.date}]]*/ 'Date',
+        time: /*[[#{cameraPhotos.time}]]*/ 'Time',
+        similarity: /*[[#{cameraPhotos.similarity}]]*/ 'Similarity',
+        status: /*[[#{cameraPhotos.filterStatus}]]*/ 'Status',
+        name: /*[[#{cameraPhotos.filterName}]]*/ 'Name',
+        empty: /*[[#{cameraPhotos.empty}]]*/ 'No photos found for these filters.',
+        emptyHint: /*[[#{cameraPhotos.emptyHint}]]*/ 'Change the filters or click "Download from cameras".',
+        checkIn: /*[[#{cameraPhotos.checkIn}]]*/ 'Check-in',
+        checkOut: /*[[#{cameraPhotos.checkOut}]]*/ 'Check-out',
+        directionAuto: /*[[#{cameraPhotos.directionAuto}]]*/ 'Automatic camera',
+        direction: /*[[#{cameraPhotos.filterDirection}]]*/ 'Check-in / Check-out',
+        addEmployee: /*[[#{cameraPhotos.addEmployee}]]*/ 'Add as employee',
+        added: /*[[#{cameraPhotos.added}]]*/ 'Added as employee',
+        enrolledOk: /*[[#{faceLibrary.enrolled}]]*/ 'Employee added and face sent to camera',
+        enrollFailed: /*[[#{faceLibrary.enrollFailed}]]*/ 'Could not add employee',
+        syncAllConfirm: /*[[#{cameraPhotos.syncAllConfirm}]]*/ 'Download every photo still stored on the cameras? This can take a long time.',
+        loadFailed: /*[[#{cameraPhotos.loadFailed}]]*/ 'Could not load photos',
+        photoCount: /*[[#{cameraPhotos.photoCount}]]*/ 'photos',
+        page: /*[[#{cameraPhotos.page}]]*/ 'Page',
+        previous: /*[[#{cameraPhotos.previous}]]*/ 'Previous',
+        next: /*[[#{cameraPhotos.next}]]*/ 'Next',
+        captured: /*[[#{cameraPhotos.captured}]]*/ 'Captured photo',
+        enrolled: /*[[#{cameraPhotos.enrolled}]]*/ 'Enrolled photo',
+        noEnrolled: /*[[#{cameraPhotos.noEnrolled}]]*/ 'No enrolled photo',
+        imageMissing: /*[[#{cameraPhotos.imageMissing}]]*/ 'Image not available',
+        syncNow: /*[[#{cameraPhotos.syncNow}]]*/ 'Download from cameras',
+        syncing: /*[[#{cameraPhotos.syncing}]]*/ 'Syncing...',
+        syncStarted: /*[[#{cameraPhotos.syncStarted}]]*/ 'Sync started',
+        syncDone: /*[[#{cameraPhotos.syncDone}]]*/ 'Sync finished',
+        syncFinishedWithErrors: /*[[#{cameraPhotos.syncFinishedWithErrors}]]*/ 'Sync finished with some failures',
+        syncFailed: /*[[#{cameraPhotos.syncFailed}]]*/ 'Sync failed',
+        lastRun: /*[[#{cameraPhotos.lastRun}]]*/ 'Last run',
+        startedAt: /*[[#{cameraPhotos.startedAt}]]*/ 'Started',
+        never: /*[[#{cameraPhotos.never}]]*/ 'Never',
+        triggerManual: /*[[#{cameraPhotos.triggerManual}]]*/ 'manual',
+        triggerScheduled: /*[[#{cameraPhotos.triggerScheduled}]]*/ 'scheduled (1:00 AM)',
+        lastSync: /*[[#{cameraPhotos.lastSync}]]*/ 'Last successful sync',
+        recordAttendance: /*[[#{cameraPhotos.recordAttendance}]]*/ 'Record attendance',
+        chooseEmployee: /*[[#{cameraPhotos.chooseEmployee}]]*/ 'Choose an employee',
+        noEmployees: /*[[#{cameraPhotos.noEmployees}]]*/ 'No matching employees',
+        attendanceRecorded: /*[[#{cameraPhotos.attendanceRecorded}]]*/ 'Attendance recorded',
+        attendanceDuplicate: /*[[#{cameraPhotos.attendanceDuplicate}]]*/ 'Already recorded (repeat sighting)',
+        attendanceFailed: /*[[#{cameraPhotos.attendanceFailed}]]*/ 'Could not record attendance',
+        manualAssigned: /*[[#{cameraPhotos.manualAssigned}]]*/ 'Attendance recorded by hand'
+    };
+</script>
+<script>
+    // Camera Photos page: archive of every face the cameras captured (known and unknown).
+    (function () {
+        const T = window.cpI18n || {};
+        const POLL_MS = 2000;
+        const state = { page: 0, size: 24, totalPages: 0, items: [], polling: null, wasRunning: false, enrollId: null, saving: false, seq: 0,
+                        attId: null, attSaving: false, employees: null };
+
+        const $ = id => document.getElementById(id);
+        const esc = v => (window.app ? app.escapeHtml(v) : String(v ?? ''));
+        const toast = (msg, type) => { if (window.app) app.showToast(msg, type); };
+
+        /** Server sends local times as "yyyy-MM-ddTHH:mm:ss"; show them as-is (no timezone shifting). */
+        function splitDateTime(value) {
+            if (!value) return { date: '-', time: '-' };
+            const s = String(value).replace(' ', 'T');
+            const [date, rest] = s.split('T');
+            return { date: date || '-', time: rest ? rest.substring(0, 8) : '-' };
+        }
+        function formatDateTime(value) {
+            if (!value) return '-';
+            const p = splitDateTime(value);
+            return p.date + ' ' + p.time;
+        }
+        /** A date / time in a Latin font, so ':' and '-' are not drawn as ',' and '_' by the Kurdish font. */
+        function ltr(text) {
+            return '<span class="cp-ltr">' + esc(text) + '</span>';
+        }
+        function formatNumber(n) {
+            return (typeof n === 'number') ? n.toLocaleString() : (n ?? '-');
+        }
+
+        async function getJson(url, options) {
+            const response = await fetch(url, Object.assign({ headers: { 'Accept': 'application/json' } }, options || {}));
+            let body = null;
+            try { body = await response.json(); } catch (e) { body = null; }
+            if (!response.ok || !body || body.success === false) {
+                const message = (body && body.message) || ('HTTP ' + response.status);
+                throw new Error(message);
+            }
+            return body.data;
+        }
+
+        /** No date limit by default: every archived photo, newest first. */
+        function setDefaultRange() {
+            $('cp-filter-from').value = '';
+            $('cp-filter-to').value = '';
+        }
+
+        /** Badge class, icon and label for the role of the camera that took a photo. */
+        function directionInfo(direction) {
+            if (direction === 'CHECK_IN') {
+                return { badge: 'cp-dir-badge-in', icon: 'fa-right-to-bracket', label: T.checkIn };
+            }
+            if (direction === 'CHECK_OUT') {
+                return { badge: 'cp-dir-badge-out', icon: 'fa-right-from-bracket', label: T.checkOut };
+            }
+            if (direction === 'AUTO') {
+                return { badge: 'cp-dir-badge-auto', icon: 'fa-arrows-left-right', label: T.directionAuto };
+            }
+            return null;
+        }
+        function directionBadge(direction) {
+            const d = directionInfo(direction);
+            return d ? '<span class="cp-dir ' + d.badge + '"><i class="fas ' + d.icon + '"></i> ' + esc(d.label) + '</span>' : '';
+        }
+        /** Photos that are not linked to an employee yet can be added as one. */
+        function canEnroll(p) {
+            return !!p && p.employeeDbId == null && mayEnroll();
+        }
+        /** Hide the button from users the server would refuse anyway (it checks every request). */
+        function mayEnroll() {
+            return !!window.app && app.can('FACE_RECOGNITION', 'MODIFY') && app.can('EMPLOYEES', 'MODIFY');
+        }
+        /** A face the camera could not match (and nobody assigned yet) can be recorded for an employee by hand. */
+        function canRecordAttendance(p) {
+            return !!p && !p.known && p.employeeDbId == null && !!window.app && app.can('ATTENDANCE', 'MODIFY');
+        }
+
+        function buildParams() {
+            const params = new URLSearchParams();
+            params.append('page', state.page);
+            params.append('size', state.size);
+            const from = $('cp-filter-from').value;
+            const to = $('cp-filter-to').value;
+            const status = $('cp-filter-status').value;
+            const name = $('cp-filter-name').value.trim();
+            const employeeId = $('cp-filter-empid').value.trim();
+            const cameraId = $('cp-filter-camera').value;
+            const direction = $('cp-filter-direction').value;
+            if (direction) params.append('direction', direction);
+            if (from) params.append('from', from);
+            if (to) params.append('to', to);
+            if (status && status !== 'all') params.append('status', status);
+            if (name) params.append('name', name);
+            if (employeeId) params.append('employeeId', employeeId);
+            if (cameraId) params.append('cameraId', cameraId);
+            return params;
+        }
+
+        // ---------- list ----------
+        async function loadPhotos(page) {
+            state.page = Number.isInteger(page) && page >= 0 ? page : 0;
+            const seq = ++state.seq; // only the newest request may render (typing fires several)
+            const container = $('cp-container');
+            container.innerHTML = '<div class="cp-empty"><i class="fas fa-spinner fa-spin fa-2x"></i></div>';
+            try {
+                const data = await getJson('/api/camera-photos?' + buildParams().toString());
+                if (seq !== state.seq) return;
+                state.items = (data && data.content) || [];
+                state.totalPages = (data && data.totalPages) || 0;
+                const total = (data && data.totalElements) || 0;
+                // If filters shrank the result set, jump back to the last page that exists.
+                if (state.items.length === 0 && state.page > 0 && state.totalPages > 0 && state.page >= state.totalPages) {
+                    return loadPhotos(state.totalPages - 1);
+                }
+                renderPhotos();
+                renderPagination(total);
+            } catch (e) {
+                if (seq !== state.seq) return;
+                state.items = [];
+                container.innerHTML = '<div class="cp-empty"><i class="fas fa-exclamation-triangle fa-2x" style="color:var(--hk-danger);"></i>'
+                    + '<p>' + esc(T.loadFailed) + ': ' + esc(e.message) + '</p></div>';
+                $('cp-total').textContent = '';
+                $('cp-pages').innerHTML = '';
+                toast(T.loadFailed + ': ' + e.message, 'error');
+            }
+        }
+
+        /** Kurdish name in the Kurdish interface (English as fallback), and the other way round. */
+        function displayName(p) {
+            const fallback = p.known ? '-' : T.unknownPerson;
+            if (window.app && app.localizedName) return app.localizedName(p.personName, p.personNameKurdish, fallback);
+            return p.personNameKurdish || p.personName || fallback;
+        }
+
+        function renderPhotos() {
+            const container = $('cp-container');
+            if (!state.items.length) {
+                container.innerHTML = '<div class="cp-empty"><i class="fas fa-images fa-3x" style="opacity:0.4;"></i>'
+                    + '<p style="margin-top:12px;font-weight:600;">' + esc(T.empty) + '</p>'
+                    + '<p style="font-size:13px;">' + esc(T.emptyHint) + '</p></div>';
+                return;
+            }
+            let html = '<div class="cp-grid">';
+            state.items.forEach((p, index) => {
+                const dt = splitDateTime(p.captureTime);
+                const similarity = (typeof p.similarity === 'number')
+                    ? '<span class="cp-similarity cp-ltr">' + p.similarity.toFixed(1) + '%</span>' : '';
+                let action = '';
+                if (canRecordAttendance(p)) {
+                    action += '<button type="button" class="btn btn-success" data-attend="' + index + '"><i class="fas fa-user-check"></i> ' + esc(T.recordAttendance) + '</button>';
+                }
+                if (canEnroll(p)) {
+                    action += '<button type="button" class="btn btn-primary" data-enroll="' + index + '"><i class="fas fa-user-plus"></i> ' + esc(T.addEmployee) + '</button>';
+                } else if (!p.known && p.employeeDbId != null) {
+                    action += '<div class="cp-added"><i class="fas fa-check"></i> ' + esc(p.manualAttendance ? T.manualAssigned : T.added) + '</div>';
+                }
+                // Only faces the camera matched get a (light blue) frame.
+                html += '<div class="cp-card' + (p.known ? ' cp-matched' : '') + '" tabindex="0" role="button" data-index="' + index + '">'
+                    + '<div class="cp-thumb">'
+                    + '<img src="' + esc(p.imageUrl || ('/api/camera-photos/' + p.id + '/image')) + '" loading="lazy" alt="' + esc(displayName(p)) + '">'
+                    + directionBadge(p.direction)
+                    + '</div>'
+                    + '<div class="cp-info">'
+                    + '<div class="cp-name" title="' + esc(displayName(p)) + '">' + esc(displayName(p)) + '</div>'
+                    + '<div class="cp-line"><i class="fas fa-id-badge"></i> ' + esc(p.employeeCode || '-') + similarity + '</div>'
+                    + '<div class="cp-line" title="' + esc(p.cameraName || '') + '"><i class="fas fa-video"></i> ' + esc(p.cameraName || '-') + '</div>'
+                    + '<div class="cp-line"><i class="fas fa-calendar-day"></i> ' + ltr(dt.date)
+                    + ' &nbsp; <i class="fas fa-clock"></i> ' + ltr(dt.time) + '</div>'
+                    + '</div>'
+                    + (action ? '<div class="cp-actions">' + action + '</div>' : '')
+                    + '</div>';
+            });
+            html += '</div>';
+            container.innerHTML = html;
+        }
+
+        function renderPagination(total) {
+            $('cp-total').textContent = formatNumber(total) + ' ' + T.photoCount
+                + (state.totalPages > 1 ? ' · ' + T.page + ' ' + (state.page + 1) + ' / ' + state.totalPages : '');
+            const pager = $('cp-pages');
+            if (state.totalPages <= 1) { pager.innerHTML = ''; return; }
+
+            const current = state.page;
+            const last = state.totalPages - 1;
+            const pages = new Set([0, last]);
+            for (let i = current - 2; i <= current + 2; i++) if (i >= 0 && i <= last) pages.add(i);
+            const sorted = Array.from(pages).sort((a, b) => a - b);
+
+            const rtl = document.documentElement.getAttribute('dir') === 'rtl';
+            const prevIcon = rtl ? 'fa-chevron-right' : 'fa-chevron-left';
+            const nextIcon = rtl ? 'fa-chevron-left' : 'fa-chevron-right';
+
+            let html = '<button type="button" class="btn btn-sm btn-secondary" data-page="' + (current - 1) + '" title="' + esc(T.previous) + '"'
+                + (current <= 0 ? ' disabled' : '') + '><i class="fas ' + prevIcon + '"></i></button>';
+            let prev = -1;
+            sorted.forEach(p => {
+                if (p - prev > 1) html += '<span class="cp-total">&hellip;</span>';
+                html += '<button type="button" class="btn btn-sm btn-secondary' + (p === current ? ' active' : '') + '" data-page="' + p + '">' + (p + 1) + '</button>';
+                prev = p;
+            });
+            html += '<button type="button" class="btn btn-sm btn-secondary" data-page="' + (current + 1) + '" title="' + esc(T.next) + '"'
+                + (current >= last ? ' disabled' : '') + '><i class="fas ' + nextIcon + '"></i></button>';
+            pager.innerHTML = html;
+        }
+
+        // ---------- modal ----------
+        function imageBlock(url, caption, missingText) {
+            const img = url
+                ? '<img src="' + esc(url) + '" alt="' + esc(caption) + '">'
+                : '<div class="cp-noimg"><i class="fas fa-user"></i><span>' + esc(missingText) + '</span></div>';
+            return '<figure>' + img + '<figcaption>' + esc(caption) + '</figcaption></figure>';
+        }
+
+        function openPhoto(index) {
+            const p = state.items[index];
+            if (!p) return;
+            const dt = splitDateTime(p.captureTime);
+            let images = imageBlock(p.imageUrl || ('/api/camera-photos/' + p.id + '/image'), T.captured, T.imageMissing);
+            if (p.known) images += imageBlock(p.faceImageUrl, T.enrolled, T.noEnrolled);
+            $('cp-modal-images').innerHTML = images;
+            const status = p.known
+                ? '<span class="cp-badge cp-known">' + esc(T.known) + '</span>'
+                : '<span class="cp-badge cp-unknown">' + esc(T.unknown) + '</span>';
+            $('cp-modal-details').innerHTML =
+                  '<div><strong>' + esc(T.name) + ':</strong> ' + esc(displayName(p)) + '</div>'
+                + '<div><strong>' + esc(T.employeeId) + ':</strong> ' + esc(p.employeeCode || '-') + '</div>'
+                + '<div><strong>' + esc(T.status) + ':</strong> ' + status + '</div>'
+                + '<div><strong>' + esc(T.similarity) + ':</strong> ' + (typeof p.similarity === 'number' ? p.similarity.toFixed(1) + '%' : '-') + '</div>'
+                + '<div><strong>' + esc(T.camera) + ':</strong> ' + esc(p.cameraName || '-') + '</div>'
+                + '<div><strong>' + esc(T.direction) + ':</strong> ' + (directionBadge(p.direction) || '-') + '</div>'
+                + '<div><strong>' + esc(T.date) + ':</strong> ' + ltr(dt.date) + '</div>'
+                + '<div><strong>' + esc(T.time) + ':</strong> ' + ltr(dt.time) + '</div>';
+            $('cp-photo-modal').classList.add('active');
+        }
+
+        function closePhoto() {
+            $('cp-photo-modal').classList.remove('active');
+            $('cp-modal-images').innerHTML = '';
+        }
+
+        // ---------- add as employee ----------
+        function openEnroll(index) {
+            const p = state.items[index];
+            if (!canEnroll(p) || state.saving) return;
+            state.enrollId = p.id;
+            $('cp-enroll-preview').src = p.imageUrl || ('/api/camera-photos/' + p.id + '/image');
+            // A face the camera knows but the app does not: start from the camera's name / ID number.
+            $('cp-emp-id').value = p.known && p.employeeCode ? p.employeeCode : '';
+            $('cp-emp-name').value = p.personName || '';
+            $('cp-emp-name-kurdish').value = '';
+            $('cp-emp-dept').value = '';
+            $('cp-emp-position').value = '';
+            $('cp-emp-category').value = 'EMPLOYEE';
+            $('cp-emp-email').value = '';
+            $('cp-emp-phone').value = '';
+            app.loadCameraCheckboxes('cp-enroll-cameras');
+            $('cp-enroll-modal').classList.add('active');
+            $('cp-emp-id').focus();
+        }
+
+        function closeEnroll() {
+            if (state.saving) return; // wait for the answer of the save in progress
+            $('cp-enroll-modal').classList.remove('active');
+            state.enrollId = null;
+        }
+
+        async function saveEnroll(e) {
+            e.preventDefault();
+            if (state.saving || state.enrollId == null || !window.app) return;
+            const form = new FormData();
+            form.append('employeeId', $('cp-emp-id').value.trim());
+            form.append('fullName', $('cp-emp-name').value.trim());
+            form.append('fullNameKurdish', $('cp-emp-name-kurdish').value.trim());
+            form.append('department', $('cp-emp-dept').value.trim());
+            form.append('position', $('cp-emp-position').value.trim());
+            form.append('category', $('cp-emp-category').value);
+            form.append('email', $('cp-emp-email').value.trim());
+            form.append('phone', $('cp-emp-phone').value.trim());
+            const cameraIds = app.getSelectedCameraIds('cp-enroll-cameras');
+            if (cameraIds.length > 0) form.append('cameraIds', cameraIds.join(','));
+
+            const btn = $('cp-enroll-save');
+            const photoId = state.enrollId;
+            state.saving = true;
+            btn.disabled = true;
+            let saved = false;
+            try {
+                const response = await app.ajaxUpload('/api/camera-photos/' + photoId + '/enroll', form);
+                saved = !!(response && response.success);
+                toast(saved ? (response.message || T.enrolledOk) : ((response && response.message) || T.enrollFailed),
+                    saved ? 'success' : 'error');
+            } catch (err) {
+                toast(T.enrollFailed, 'error');
+            } finally {
+                state.saving = false;
+                btn.disabled = false;
+            }
+            if (saved) {
+                closeEnroll();
+                closePhoto();
+                loadPhotos(state.page);
+            } else if (!$('cp-enroll-modal').classList.contains('active')) {
+                // The overlay was clicked away during the save: bring the form back with its values.
+                $('cp-enroll-modal').classList.add('active');
+            }
+        }
+
+        // ---------- record attendance from an unmatched photo ----------
+        async function loadEmployees() {
+            if (state.employees) return state.employees;
+            const list = await getJson('/api/employees/active');
+            state.employees = (list || []).slice().sort((a, b) =>
+                String(app.displayName(a)).localeCompare(String(app.displayName(b))));
+            return state.employees;
+        }
+
+        function renderEmployeeOptions() {
+            const select = $('cp-att-employee');
+            const q = $('cp-att-search').value.trim().toLocaleLowerCase();
+            const keep = select.value;
+            const list = (state.employees || []).filter(e => !q || app.employeeSearchText(e).indexOf(q) >= 0);
+            if (!list.length) {
+                select.innerHTML = '<option value="" disabled>' + esc(T.noEmployees) + '</option>';
+                return;
+            }
+            select.innerHTML = list.map(e => '<option value="' + e.id + '">'
+                + esc(app.displayName(e)) + (e.employeeId ? ' (' + esc(e.employeeId) + ')' : '') + '</option>').join('');
+            if (keep && list.some(e => String(e.id) === keep)) select.value = keep;
+            else if (list.length === 1) select.value = String(list[0].id);
+        }
+
+        async function openAttendance(index) {
+            const p = state.items[index];
+            if (!canRecordAttendance(p) || state.attSaving) return;
+            state.attId = p.id;
+            $('cp-att-preview').src = p.imageUrl || ('/api/camera-photos/' + p.id + '/image');
+            const dt = splitDateTime(p.captureTime);
+            $('cp-att-when').innerHTML = ltr(dt.date + ' ' + dt.time);
+            $('cp-att-search').value = '';
+            $('cp-att-direction').value = '';
+            $('cp-att-employee').innerHTML = '<option value="" disabled>…</option>';
+            $('cp-att-modal').classList.add('active');
+            $('cp-att-search').focus();
+            try {
+                await loadEmployees();
+                renderEmployeeOptions();
+            } catch (e) {
+                toast(T.attendanceFailed + ': ' + e.message, 'error');
+            }
+        }
+
+        function closeAttendance() {
+            if (state.attSaving) return;
+            $('cp-att-modal').classList.remove('active');
+            state.attId = null;
+        }
+
+        async function saveAttendance(e) {
+            e.preventDefault();
+            if (state.attSaving || state.attId == null) return;
+            const employeeId = $('cp-att-employee').value;
+            if (!employeeId) { toast(T.chooseEmployee, 'error'); return; }
+            const params = new URLSearchParams();
+            params.append('employeeId', employeeId);
+            const direction = $('cp-att-direction').value;
+            if (direction) params.append('direction', direction);
+
+            const btn = $('cp-att-save');
+            state.attSaving = true;
+            btn.disabled = true;
+            let saved = false;
+            try {
+                const result = await getJson('/api/camera-photos/' + state.attId + '/attendance', {
+                    method: 'POST',
+                    headers: { 'Accept': 'application/json', 'Content-Type': 'application/x-www-form-urlencoded' },
+                    body: params.toString()
+                });
+                saved = true;
+                const duplicate = result && result.action === 'DUPLICATE';
+                toast(duplicate ? T.attendanceDuplicate : T.attendanceRecorded, duplicate ? 'info' : 'success');
+            } catch (err) {
+                toast(T.attendanceFailed + ': ' + err.message, 'error');
+            } finally {
+                state.attSaving = false;
+                btn.disabled = false;
+            }
+            if (saved) {
+                closeAttendance();
+                closePhoto();
+                loadPhotos(state.page);
+            }
+        }
+
+        // ---------- sync ----------
+        function setSyncButton(running) {
+            const btn = $('cp-btn-sync');
+            btn.disabled = !!running;
+            $('cp-sync-range').disabled = !!running;
+            btn.querySelector('i').className = running ? 'fas fa-spinner fa-spin' : 'fas fa-cloud-download-alt';
+            $('cp-btn-sync-label').textContent = running ? T.syncing : T.syncNow;
+        }
+
+        function triggerLabel(trigger) {
+            if (trigger === 'SCHEDULED') return T.triggerScheduled;
+            if (trigger === 'MANUAL') return T.triggerManual;
+            return '';
+        }
+
+        /** The small tiles in the card header: state of the last / running sync and its counts. */
+        function renderStatus(s) {
+            if (!s) return;
+            setSyncButton(s.running);
+
+            const stateTile = $('cp-t-state');
+            stateTile.classList.toggle('running', !!s.running);
+            $('cp-t-state-icon').className = s.running ? 'fas fa-spinner fa-spin' : 'fas fa-check-circle';
+            $('cp-t-state-text').textContent = s.running ? T.syncing : T.lastRun;
+            // Times and the result message stay available as a tooltip.
+            const trig = triggerLabel(s.trigger);
+            stateTile.title = [
+                s.startedAt ? T.startedAt + ': ' + formatDateTime(s.startedAt) + (trig ? ' (' + trig + ')' : '')
+                    + (!s.running && s.finishedAt ? ' → ' + formatDateTime(s.finishedAt) : '') : '',
+                T.lastSync + ': ' + (s.lastSuccessAt ? formatDateTime(s.lastSuccessAt) : T.never),
+                s.message || ''
+            ].filter(Boolean).join('\n');
+
+            const hasRun = s.running || s.startedAt;
+            $('cp-p-cameras').textContent = hasRun ? (s.camerasDone || 0) + '/' + (s.camerasTotal || 0) : '-';
+            $('cp-p-found').textContent = hasRun ? formatNumber(s.found || 0) : '-';
+            $('cp-p-downloaded').textContent = hasRun ? formatNumber(s.downloaded || 0) : '-';
+            $('cp-p-skipped').textContent = hasRun ? formatNumber(s.skipped || 0) : '-';
+            $('cp-p-failed').textContent = hasRun ? formatNumber(s.failed || 0) : '-';
+        }
+
+        function stopPolling() {
+            if (state.polling) { clearTimeout(state.polling); state.polling = null; }
+        }
+
+        async function pollStatus() {
+            stopPolling();
+            let s = null;
+            try {
+                s = await getJson('/api/camera-photos/sync/status');
+            } catch (e) {
+                console.warn('Sync status failed:', e);
+            }
+            if (s) {
+                renderStatus(s);
+                if (s.running) {
+                    state.wasRunning = true;
+                } else if (state.wasRunning) {
+                    // A run just finished: tell the user and show the new photos.
+                    state.wasRunning = false;
+                    const msg = String(s.message || '');
+                    if (msg.indexOf('Failed') === 0) {
+                        toast(T.syncFailed + ': ' + msg, 'error');
+                    } else if (msg.indexOf('Stopped') === 0) {
+                        toast(T.syncFinishedWithErrors + ': ' + msg, 'error');
+                    } else if (msg.indexOf('with errors') >= 0 && !(s.failed > 0)) {
+                        // Whole-camera errors (unreachable / auth) are only reported in the message.
+                        toast(T.syncFinishedWithErrors + ': ' + msg, 'info');
+                    } else if (s.failed > 0 && !(s.downloaded > 0)) {
+                        toast(T.syncFailed + (s.message ? ': ' + s.message : ''), 'error');
+                    } else if (s.failed > 0) {
+                        toast(T.syncFinishedWithErrors + ' (' + s.downloaded + ' / ' + s.failed + ')', 'info');
+                    } else {
+                        toast(T.syncDone + ' (' + (s.downloaded || 0) + ')', 'success');
+                    }
+                    loadPhotos(0);
+                }
+            }
+            // Keep polling while running (or when the status call itself failed mid-run).
+            if (state.wasRunning) state.polling = setTimeout(pollStatus, POLL_MS);
+        }
+
+        async function startSync() {
+            // 24 / 168 / 720 hours back, or 0 = every photo still stored on the cameras.
+            const hours = parseInt($('cp-sync-range').value, 10);
+            if (hours === 0 && !confirm(T.syncAllConfirm)) return;
+            setSyncButton(true);
+            try {
+                const s = await getJson('/api/camera-photos/sync' + (Number.isInteger(hours) ? '?hours=' + hours : ''), { method: 'POST' });
+                renderStatus(s);
+                if (s && s.running) {
+                    state.wasRunning = true;
+                    toast(T.syncStarted, 'info');
+                    state.polling = setTimeout(pollStatus, POLL_MS);
+                } else {
+                    // Finished instantly (e.g. no active cameras) - refresh once.
+                    setSyncButton(false);
+                    toast(s && s.message ? s.message : T.syncDone, 'info');
+                    loadPhotos(0);
+                }
+            } catch (e) {
+                setSyncButton(false);
+                toast(T.syncFailed + ': ' + e.message, 'error');
+            }
+        }
+
+        // ---------- wiring ----------
+        function resetFilters() {
+            setDefaultRange();
+            $('cp-filter-status').value = 'all';
+            $('cp-filter-name').value = '';
+            $('cp-filter-empid').value = '';
+            $('cp-filter-camera').value = '';
+            $('cp-filter-direction').value = '';
+            loadPhotos(0);
+        }
+
+        function init() {
+            setDefaultRange();
+            state.size = parseInt($('cp-page-size').value, 10) || 24;
+
+            $('cp-btn-refresh').addEventListener('click', () => { loadPhotos(state.page); pollStatus(); });
+            $('cp-btn-sync').addEventListener('click', startSync);
+            $('cp-btn-apply').addEventListener('click', () => loadPhotos(0));
+            $('cp-btn-reset').addEventListener('click', resetFilters);
+            $('cp-filter-status').addEventListener('change', () => loadPhotos(0));
+            $('cp-filter-camera').addEventListener('change', () => loadPhotos(0));
+            $('cp-filter-direction').addEventListener('change', () => loadPhotos(0));
+            $('cp-page-size').addEventListener('change', function () {
+                state.size = parseInt(this.value, 10) || 24;
+                loadPhotos(0);
+            });
+
+            // Live search on name / employee ID, a short moment after typing stops.
+            let searchTimer = null;
+            ['cp-filter-name', 'cp-filter-empid'].forEach(id => {
+                $(id).addEventListener('input', () => {
+                    clearTimeout(searchTimer);
+                    searchTimer = setTimeout(() => loadPhotos(0), 400);
+                });
+                $(id).addEventListener('keydown', e => {
+                    if (e.key === 'Enter') { clearTimeout(searchTimer); loadPhotos(0); }
+                });
+            });
+
+            $('cp-pages').addEventListener('click', e => {
+                const btn = e.target.closest('button[data-page]');
+                if (!btn || btn.disabled) return;
+                const page = parseInt(btn.dataset.page, 10);
+                if (page >= 0 && page < state.totalPages) loadPhotos(page);
+            });
+
+            const container = $('cp-container');
+            container.addEventListener('click', e => {
+                const enroll = e.target.closest('button[data-enroll]');
+                if (enroll) { openEnroll(parseInt(enroll.dataset.enroll, 10)); return; }
+                const attend = e.target.closest('button[data-attend]');
+                if (attend) { openAttendance(parseInt(attend.dataset.attend, 10)); return; }
+                const card = e.target.closest('.cp-card');
+                if (card) openPhoto(parseInt(card.dataset.index, 10));
+            });
+            container.addEventListener('keydown', e => {
+                if (e.target.closest('button[data-enroll], button[data-attend]')) return; // buttons handle their own keys
+                const card = e.target.closest('.cp-card');
+                if (card && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); openPhoto(parseInt(card.dataset.index, 10)); }
+            });
+
+            // Broken / missing image -> neutral placeholder (error events do not bubble, so capture).
+            const onImgError = e => {
+                const img = e.target;
+                if (!img || img.tagName !== 'IMG') return;
+                const ph = document.createElement('div');
+                ph.className = 'cp-noimg';
+                ph.innerHTML = '<i class="fas fa-user"></i>';
+                ph.title = T.imageMissing;
+                img.replaceWith(ph);
+            };
+            container.addEventListener('error', onImgError, true);
+            $('cp-modal-images').addEventListener('error', onImgError, true);
+
+            $('cp-modal-close').addEventListener('click', closePhoto);
+            $('cp-photo-modal').addEventListener('click', e => { if (e.target.id === 'cp-photo-modal') closePhoto(); });
+            document.addEventListener('keydown', e => {
+                if (e.key !== 'Escape') return;
+                if ($('cp-att-modal').classList.contains('active')) closeAttendance();
+                else if ($('cp-enroll-modal').classList.contains('active')) closeEnroll();
+                else closePhoto();
+            });
+
+            $('cp-enroll-form').addEventListener('submit', saveEnroll);
+            $('cp-enroll-close').addEventListener('click', closeEnroll);
+            $('cp-enroll-cancel').addEventListener('click', closeEnroll);
+
+            $('cp-att-form').addEventListener('submit', saveAttendance);
+            $('cp-att-close').addEventListener('click', closeAttendance);
+            $('cp-att-cancel').addEventListener('click', closeAttendance);
+            $('cp-att-search').addEventListener('input', renderEmployeeOptions);
+            $('cp-att-search').addEventListener('keydown', e => {
+                // Arrow down jumps into the list; Enter saves when exactly one employee is left.
+                if (e.key === 'ArrowDown') { e.preventDefault(); $('cp-att-employee').focus(); }
+            });
+            $('cp-att-employee').addEventListener('dblclick', () => $('cp-att-form').requestSubmit());
+
+            loadPhotos(0);
+            pollStatus();
+        }
+
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', init);
+        } else {
+            init();
+        }
+    })();
+</script>
+</div>
+</body>
+</html>

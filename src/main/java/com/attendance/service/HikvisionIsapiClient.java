@@ -246,12 +246,50 @@ public class HikvisionIsapiClient {
      * GET /ISAPI/Intelligent/FDLib/{lib}/picture/{pid} returns the stored JPEG.
      */
     public Optional<byte[]> downloadFacePicture(CameraConfig camera, String libId, String pid) {
+        return downloadFacePicture(camera, libId, pid, null);
+    }
+
+    /**
+     * Download a person's face photo, returning only real image bytes (JPEG/PNG), never XML.
+     *
+     * <p>Firmware differs: some cameras answer {@code GET /ISAPI/Intelligent/FDLib/{lib}/picture/{pid}}
+     * with the JPEG, some with a multipart body (FaceAppendData XML + the picture), and some (e.g.
+     * LC353 IP cameras) with only the person's FaceAppendData XML. So the picture URL reported by
+     * FDSearch ({@code picURL}) is tried first, then that endpoint (extracting the image from a
+     * multipart answer, or following a picture URL inside an XML answer).
+     *
+     * @param picUrl the person's picture URL from FDSearch, or null
+     */
+    public Optional<byte[]> downloadFacePicture(CameraConfig camera, String libId, String pid, String picUrl) {
+        if (picUrl != null && !picUrl.isBlank()) {
+            Optional<byte[]> image = downloadPicture(camera, picUrl.trim()).map(HikvisionIsapiClient::extractImage);
+            if (image.isPresent()) {
+                return image;
+            }
+        }
         String url = buildUrl(camera, "/ISAPI/Intelligent/FDLib/" + libId + "/picture/" + pid);
         try {
             HttpResponse<byte[]> response = send(camera, "GET", url, (byte[]) null, null,
                     HttpResponse.BodyHandlers.ofByteArray());
             if (response.statusCode() == 200 && response.body() != null && response.body().length > 0) {
-                return Optional.of(response.body());
+                byte[] image = extractImage(response.body());
+                if (image != null) {
+                    return Optional.of(image);
+                }
+                // Not an image: an XML answer may still point at the picture.
+                String text = new String(response.body(), StandardCharsets.UTF_8);
+                String inner = unescapeXml(findRegex(text,
+                        "<(?:picURL|faceURL|pictureURL|facePicURL)>\\s*([^<]+?)\\s*</"));
+                if (inner != null && !inner.isBlank() && !inner.trim().equals(picUrl)) {
+                    Optional<byte[]> followed = downloadPicture(camera, inner.trim()).map(HikvisionIsapiClient::extractImage);
+                    if (followed.isPresent()) {
+                        return followed;
+                    }
+                }
+                log.warn("Face picture for PID {} on {} is not an image (got {} bytes starting with '{}'); "
+                                + "the camera did not provide the photo", pid, camera.getIpAddress(),
+                        response.body().length, preview(response.body()));
+                return Optional.empty();
             }
             log.debug("Face picture download for PID {} on {} returned HTTP {}",
                     pid, camera.getIpAddress(), response.statusCode());
@@ -260,6 +298,52 @@ public class HikvisionIsapiClient {
                     pid, camera.getIpAddress(), e.getMessage());
         }
         return Optional.empty();
+    }
+
+    /** True when the bytes start like a JPEG or PNG file. */
+    public static boolean isImage(byte[] data) {
+        if (data == null || data.length < 8) {
+            return false;
+        }
+        boolean jpeg = (data[0] & 0xFF) == 0xFF && (data[1] & 0xFF) == 0xD8;
+        boolean png = (data[0] & 0xFF) == 0x89 && data[1] == 'P' && data[2] == 'N' && data[3] == 'G';
+        return jpeg || png;
+    }
+
+    /**
+     * The image inside a camera answer: the body itself when it is a JPEG/PNG, otherwise the JPEG
+     * embedded in a multipart body (from the first FFD8FF marker to the last FFD9), or null.
+     */
+    public static byte[] extractImage(byte[] body) {
+        if (body == null || body.length < 4) {
+            return null;
+        }
+        if (isImage(body)) {
+            return body;
+        }
+        int start = -1;
+        for (int i = 0; i + 2 < body.length; i++) {
+            if ((body[i] & 0xFF) == 0xFF && (body[i + 1] & 0xFF) == 0xD8 && (body[i + 2] & 0xFF) == 0xFF) {
+                start = i;
+                break;
+            }
+        }
+        if (start < 0) {
+            return null;
+        }
+        int end = body.length;
+        for (int i = body.length - 2; i > start; i--) {
+            if ((body[i] & 0xFF) == 0xFF && (body[i + 1] & 0xFF) == 0xD9) {
+                end = i + 2;
+                break;
+            }
+        }
+        return end - start > 100 ? java.util.Arrays.copyOfRange(body, start, end) : null;
+    }
+
+    private static String preview(byte[] body) {
+        String text = new String(body, 0, Math.min(body.length, 40), StandardCharsets.UTF_8);
+        return text.replaceAll("[\\r\\n\\t]+", " ").replaceAll("[^\\x20-\\x7E]", "?");
     }
 
     // ------------------------------------------------------------------
@@ -271,11 +355,18 @@ public class HikvisionIsapiClient {
         public final String pid;
         public final String name;
         public final String certificateNumber;
+        /** The person's picture URL reported by FDSearch (picURL), or null. */
+        public final String picUrl;
 
         FaceLibPerson(String pid, String name, String certificateNumber) {
+            this(pid, name, certificateNumber, null);
+        }
+
+        FaceLibPerson(String pid, String name, String certificateNumber, String picUrl) {
             this.pid = pid;
             this.name = name;
             this.certificateNumber = certificateNumber;
+            this.picUrl = picUrl;
         }
     }
 
@@ -386,8 +477,8 @@ public class HikvisionIsapiClient {
      * (null when the person has none).
      */
     private List<FaceLibPerson> parseFdSearch(String xml) {
-        Map<String, String[]> byPid = new LinkedHashMap<>(); // pid -> {name, certificateNumber}
-        Matcher m = Pattern.compile("<(PID|name|certificateNumber)>\\s*([^<]*?)\\s*</\\1>").matcher(xml);
+        Map<String, String[]> byPid = new LinkedHashMap<>(); // pid -> {name, certificateNumber, picUrl}
+        Matcher m = Pattern.compile("<(PID|name|certificateNumber|picURL|faceURL|pictureURL|facePicURL)>\\s*([^<]*?)\\s*</\\1>").matcher(xml);
         String pid = null;
         boolean nameSeen = false;
         while (m.find()) {
@@ -398,7 +489,7 @@ public class HikvisionIsapiClient {
                     pid = value.isBlank() ? null : value;
                     nameSeen = false;
                     if (pid != null) {
-                        byPid.putIfAbsent(pid, new String[]{null, null});
+                        byPid.putIfAbsent(pid, new String[]{null, null, null});
                     }
                 }
                 case "name" -> {
@@ -418,11 +509,19 @@ public class HikvisionIsapiClient {
                         }
                     }
                 }
+                case "picURL", "faceURL", "pictureURL", "facePicURL" -> {
+                    if (pid != null && !value.isBlank()) {
+                        String[] p = byPid.get(pid);
+                        if (p[2] == null) {
+                            p[2] = unescapeXml(value);
+                        }
+                    }
+                }
                 default -> { }
             }
         }
         List<FaceLibPerson> out = new ArrayList<>();
-        byPid.forEach((k, v) -> out.add(new FaceLibPerson(k, v[0], v[1])));
+        byPid.forEach((k, v) -> out.add(new FaceLibPerson(k, v[0], v[1], v[2])));
         return out;
     }
 
@@ -440,9 +539,17 @@ public class HikvisionIsapiClient {
         public final Double similarity;
         public final String facePicUrl;
         public final String snapPicUrl;
+        /** True when the camera matched the face to a library person (name or ID number present). */
+        public final boolean known;
 
         FaceComparison(String snapTime, long snapTimeMillis, String name, String certificateNumber,
                        String pid, Double similarity, String facePicUrl, String snapPicUrl) {
+            this(snapTime, snapTimeMillis, name, certificateNumber, pid, similarity, facePicUrl, snapPicUrl, true);
+        }
+
+        FaceComparison(String snapTime, long snapTimeMillis, String name, String certificateNumber,
+                       String pid, Double similarity, String facePicUrl, String snapPicUrl, boolean known) {
+            this.known = known;
             this.snapTime = snapTime;
             this.snapTimeMillis = snapTimeMillis;
             this.name = name;
@@ -481,15 +588,59 @@ public class HikvisionIsapiClient {
      */
     public List<FaceComparison> searchFaceComparisons(CameraConfig camera, LocalDateTime start,
                                                       LocalDateTime end, int maxResults) {
+        // Lenient: on a failed page, keep what was fetched so far (the poller retries next tick).
+        return searchFcPaged(camera, start, end, maxResults, false, null).faces;
+    }
+
+    /**
+     * Result of {@link #searchCapturedFaces}: the faces fetched, and whether every page was
+     * fetched ({@code complete == false} with {@code error} set when a page failed: HTTP error,
+     * 401, timeout, ...; {@code faces} then holds the pages fetched before the failure).
+     */
+    public static final class CapturedFaces {
+        public final List<FaceComparison> faces;
+        public final boolean complete;
+        public final String error;
+
+        CapturedFaces(List<FaceComparison> faces, boolean complete, String error) {
+            this.faces = faces;
+            this.complete = complete;
+            this.error = error;
+        }
+    }
+
+    /**
+     * Every face the camera captured in the window (camera time), INCLUDING faces that matched no
+     * library person ({@code known == false}, name / ID number null). Used by the Camera Photos
+     * archive. Same paging as {@link #searchFaceComparisons}.
+     *
+     * @param eventType optional {@code <eventType>} sent in the FCSearch request (e.g. "unlimit"),
+     *                  for firmware that only returns library matches unless asked; null/blank = not sent
+     */
+    public CapturedFaces searchCapturedFaces(CameraConfig camera, LocalDateTime start,
+                                             LocalDateTime end, int maxResults, String eventType) {
+        return searchFcPaged(camera, start, end, maxResults, true, eventType);
+    }
+
+    private CapturedFaces searchFcPaged(CameraConfig camera, LocalDateTime start, LocalDateTime end,
+                                        int maxResults, boolean includeUnmatched, String eventType) {
         List<FaceComparison> all = new ArrayList<>();
         int pageSize = Math.min(Math.max(maxResults, 1), 100);
         long searchId = Math.abs(RANDOM.nextLong());
         int position = 0;
+        String error = null;
+        boolean morePending = false;
         // Hard page cap as a runaway guard (pageSize * 10000 elements max).
         for (int page = 0; page < 10_000 && all.size() < maxResults; page++) {
-            FaceComparisonPage result = fetchFaceComparisonPage(camera, start, end, pageSize, position, searchId);
-            if (result == null) {
-                break; // transport/HTTP error already logged
+            morePending = false;
+            FaceComparisonPage result;
+            try {
+                result = fetchFaceComparisonPage(camera, start, end, pageSize, position, searchId,
+                        includeUnmatched, eventType);
+            } catch (Exception e) {
+                error = "FCSearch failed at position " + position + ": " + e.getMessage();
+                log.warn("FCSearch on {}: {}", camera.getIpAddress(), error);
+                break;
             }
             all.addAll(result.matches);
             // Advance by the raw element count (NOT matches.size(), which drops no-library-match
@@ -501,17 +652,24 @@ public class HikvisionIsapiClient {
             if (!result.moreResults) {
                 break;
             }
+            morePending = true;
+        }
+        if (error == null && morePending) {
+            // Stopped by the result / page limit while the camera still had more to return.
+            error = "result limit reached (" + all.size() + " read); the camera has more in this time range";
         }
         if (all.size() > maxResults) {
-            return new ArrayList<>(all.subList(0, maxResults));
+            all = new ArrayList<>(all.subList(0, maxResults));
         }
-        return all;
+        return new CapturedFaces(all, error == null, error);
     }
 
-    /** Fetch one FCSearch page starting at {@code searchResultPosition}. Returns null on error. */
+    /** Fetch one FCSearch page starting at {@code searchResultPosition}. Throws on any error. */
     private FaceComparisonPage fetchFaceComparisonPage(CameraConfig camera, LocalDateTime start,
                                                        LocalDateTime end, int maxResults,
-                                                       int searchResultPosition, long searchId) {
+                                                       int searchResultPosition, long searchId,
+                                                       boolean includeUnmatched, String eventType)
+            throws Exception {
         // ISAPI time-range searches expect an ISO-8601 time WITH the timezone offset
         // (e.g. 2026-11-25T13:06:29+03:00). Sending a bare local time makes many firmwares
         // return an empty result set. This matches searchAcsEvents() above.
@@ -523,26 +681,472 @@ public class HikvisionIsapiClient {
                 + "<searchResultPosition>" + searchResultPosition + "</searchResultPosition>"
                 + "<startTime>" + start.atZone(zone).format(ISO_OFFSET_FMT) + "</startTime>"
                 + "<endTime>" + end.atZone(zone).format(ISO_OFFSET_FMT) + "</endTime>"
+                + (eventType != null && !eventType.isBlank()
+                        ? "<eventType>" + escapeXml(eventType.trim()) + "</eventType>" : "")
                 + "</FCSearchDescription>";
-        try {
-            HttpResponse<String> response = send(camera, "POST",
-                    buildUrl(camera, "/ISAPI/Intelligent/FDLib/FCSearch"),
-                    body, "application/xml", HttpResponse.BodyHandlers.ofString());
-            if (response.statusCode() != 200 || response.body() == null) {
-                log.warn("FCSearch on {} returned HTTP {}", camera.getIpAddress(), response.statusCode());
-                return null;
+        HttpResponse<String> response = send(camera, "POST",
+                buildUrl(camera, "/ISAPI/Intelligent/FDLib/FCSearch"),
+                body, "application/xml", HttpResponse.BodyHandlers.ofString());
+        if (response.statusCode() != 200 || response.body() == null) {
+            // Include the camera's own explanation (statusString / subStatusCode) and the window
+            // that was asked for: "HTTP 400" alone does not say what the camera disliked.
+            String reason = response.body() == null ? "" : response.body().replaceAll("<[^>]+>", " ")
+                    .replaceAll("\\s+", " ").trim();
+            if (reason.length() > 200) {
+                reason = reason.substring(0, 200);
             }
-            String xml = response.body();
-            List<FaceComparison> matches = parseFcSearchResult(xml);
-            String status = findRegex(xml, "<responseStatusStrg>\\s*([^<]+?)\\s*</responseStatusStrg>");
-            boolean more = status != null && status.trim().equalsIgnoreCase("MORE");
-            Integer num = parseInt(findRegex(xml, "<numOfMatches>\\s*([0-9]+)\\s*</numOfMatches>"));
-            int rawCount = num != null ? num : countOccurrences(xml, "<MatchElement>");
-            return new FaceComparisonPage(matches, rawCount, more);
+            throw new java.io.IOException("HTTP " + response.statusCode()
+                    + (reason.isEmpty() ? "" : " (" + reason + ")")
+                    + " for " + start.atZone(zone).format(ISO_OFFSET_FMT)
+                    + " .. " + end.atZone(zone).format(ISO_OFFSET_FMT));
+        }
+        String xml = response.body();
+        List<FaceComparison> matches = parseFcSearchResult(xml, includeUnmatched);
+        String status = findRegex(xml, "<responseStatusStrg>\\s*([^<]+?)\\s*</responseStatusStrg>");
+        boolean more = status != null && status.trim().equalsIgnoreCase("MORE");
+        Integer num = parseInt(findRegex(xml, "<numOfMatches>\\s*([0-9]+)\\s*</numOfMatches>"));
+        int rawCount = num != null ? num : countOccurrences(xml, "<MatchElement>");
+        return new FaceComparisonPage(matches, rawCount, more);
+    }
+
+    // ------------------------------------------------------------------
+    // Pictures stored on the camera's memory card (ContentMgmt/search, track x03)
+    // ------------------------------------------------------------------
+
+    /** One picture file on the camera's memory card (what the camera's "Playback > Picture" page lists). */
+    public static final class SdPicture {
+        /** File name on the card (e.g. {@code ch01_..._FACE_SNAP}); unique per camera. Never null. */
+        public final String name;
+        /** The address the camera gave for the file ({@code http://} or {@code rtsp://}). */
+        public final String playbackUri;
+        /** Size in bytes as reported by the camera; 0 when not reported. */
+        public final long size;
+        /** Last part of the camera's type label for the picture (lower case), or "". */
+        public final String descriptor;
+        /** Time written inside the file name (camera wall clock), or null. */
+        final LocalDateTime nameTime;
+        /** The item's start time exactly as the digits read (no time zone applied), or null. */
+        final LocalDateTime zTime;
+        /** When the picture was taken, camera wall clock. Set by the search. */
+        public LocalDateTime captureTime;
+
+        SdPicture(String name, String playbackUri, long size, String descriptor,
+                  LocalDateTime nameTime, LocalDateTime zTime) {
+            this.name = name;
+            this.playbackUri = playbackUri;
+            this.size = size;
+            this.descriptor = descriptor;
+            this.nameTime = nameTime;
+            this.zTime = zTime;
+        }
+
+        /** True / false when the file name says what the picture is, null when it does not. */
+        public Boolean faceByName() {
+            String n = name.toUpperCase(Locale.ROOT);
+            if (n.contains("BACKGROUND")) {
+                return false;
+            }
+            return n.contains("FACE") ? Boolean.TRUE : null;
+        }
+    }
+
+    /** Result of {@link #searchSdPictures}: {@code complete == false} when part of the range could not be read. */
+    public static final class SdPictureSearch {
+        public final List<SdPicture> pictures;
+        public final boolean complete;
+        public final String error;
+
+        SdPictureSearch(List<SdPicture> pictures, boolean complete, String error) {
+            this.pictures = pictures;
+            this.complete = complete;
+            this.error = error;
+        }
+    }
+
+    private static final class SdPage {
+        final List<SdPicture> items = new ArrayList<>();
+        boolean more;
+    }
+
+    private static final String[] SD_DESCRIPTORS = {
+            "//recordType.meta.std-cgi.com/allPic",   // every picture type (what most clients send)
+            null,                                      // no type filter at all
+            "//recordType.meta.std-cgi.com",           // documented "all types" form
+            "/recordType.meta.std-cgi.com/allPic",
+    };
+    private static final int SD_PAGE_SIZE = 50;
+    private static final int SD_MAX_PAGES = 400;
+    /** A window returning this many pictures may have been cut off by the camera: it is split. */
+    private static final int SD_SUSPECT_CAP = 3500;
+    private static final DateTimeFormatter SD_Z_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss'Z'");
+    private static final DateTimeFormatter SD_NAME_FMT = DateTimeFormatter.ofPattern("yyyyMMddHHmmss");
+    private static final Pattern SD_NAME_TIME = Pattern.compile("(?<!\\d)(20\\d{12})(?!\\d)");
+
+    /** Request form (index into SD_DESCRIPTORS) that returned pictures, per camera. */
+    private final Map<Long, Integer> sdVariantByCamera = new ConcurrentHashMap<>();
+    /** Whether the camera's "Z" times are really its wall clock (true) or UTC (false), per camera. */
+    private final Map<Long, Boolean> sdZIsLocalByCamera = new ConcurrentHashMap<>();
+    /** Download method that worked last, per camera. */
+    private final Map<Long, String> sdDownloadMethodByCamera = new ConcurrentHashMap<>();
+
+    /**
+     * Every picture file the camera stored on its memory card between {@code from} and {@code to}
+     * (camera wall clock), face snapshots and background pictures alike. POST
+     * /ISAPI/ContentMgmt/search on the picture track of channel 1 — the search behind the camera's
+     * own "Playback > Picture" page.
+     *
+     * <p>Firmware differs in details, so this is defensive: several request forms are tried until
+     * one returns pictures (then remembered); the window is sent wide enough for both readings of
+     * the "Z" times (UTC or camera clock) and each picture's real time is taken from its file name
+     * when it has one; paging continues while the camera says MORE, and a window that looks cut
+     * off (very many results, or a camera that ignores the paging offset) is split in halves.
+     *
+     * @param cameraNow the camera's current wall-clock time (to tell UTC from camera-clock times)
+     */
+    public SdPictureSearch searchSdPictures(CameraConfig camera, LocalDateTime from, LocalDateTime to,
+                                            LocalDateTime cameraNow) {
+        long offsetSeconds = ZoneId.systemDefault().getRules()
+                .getOffset(to.atZone(ZoneId.systemDefault()).toInstant()).getTotalSeconds();
+        LocalDateTime fromUtc = from.minusSeconds(offsetSeconds);
+        LocalDateTime toUtc = to.minusSeconds(offsetSeconds);
+        LocalDateTime zFrom = fromUtc.isBefore(from) ? fromUtc : from;
+        LocalDateTime zTo = toUtc.isAfter(to) ? toUtc : to;
+
+        Map<String, SdPicture> found = new java.util.LinkedHashMap<>();
+        List<String> problems = new ArrayList<>();
+        searchSdWindow(camera, zFrom, zTo, found, problems);
+
+        // Which reading of the "Z" times applies? File names carry the camera's own clock.
+        Boolean zIsLocal = sdZIsLocalByCamera.get(camera.getId());
+        for (SdPicture p : found.values()) {
+            if (p.nameTime != null && p.zTime != null) {
+                long diff = Math.abs(Duration.between(p.zTime, p.nameTime).getSeconds());
+                boolean local = diff < Math.max(Math.abs(offsetSeconds) / 2, 1);
+                if (zIsLocal == null || zIsLocal != local) {
+                    log.info("Memory-card search on {}: picture times are {}", camera.getIpAddress(),
+                            local ? "camera clock" : "UTC");
+                }
+                zIsLocal = local;
+                sdZIsLocalByCamera.put(camera.getId(), local);
+                break;
+            }
+        }
+        if (zIsLocal == null && offsetSeconds > 0 && cameraNow != null) {
+            // No file-name time to compare with: a picture "from the future" when read as UTC means
+            // the camera wrote its own clock.
+            for (SdPicture p : found.values()) {
+                if (p.zTime != null && p.zTime.plusSeconds(offsetSeconds).isAfter(cameraNow.plusMinutes(10))) {
+                    zIsLocal = true;
+                    sdZIsLocalByCamera.put(camera.getId(), true);
+                    log.info("Memory-card search on {}: picture times are camera clock", camera.getIpAddress());
+                    break;
+                }
+            }
+        }
+        boolean zLocal = Boolean.TRUE.equals(zIsLocal);
+        List<SdPicture> out = new ArrayList<>();
+        for (SdPicture p : found.values()) {
+            p.captureTime = p.nameTime != null ? p.nameTime
+                    : p.zTime == null ? null : zLocal ? p.zTime : p.zTime.plusSeconds(offsetSeconds);
+            if (p.captureTime != null && !p.captureTime.isBefore(from) && !p.captureTime.isAfter(to)) {
+                out.add(p);
+            }
+        }
+        String error = problems.isEmpty() ? null : String.join("; ", problems);
+        return new SdPictureSearch(out, error == null, error);
+    }
+
+    /** Read one window completely into {@code out} (keyed by file name), splitting it when it looks cut off. */
+    private void searchSdWindow(CameraConfig camera, LocalDateTime zFrom, LocalDateTime zTo,
+                                Map<String, SdPicture> out, List<String> problems) {
+        if (Thread.currentThread().isInterrupted()) {
+            return;
+        }
+        // A failed request only loses this window: the other windows of a split are still read.
+        try {
+            searchSdWindowPages(camera, zFrom, zTo, out, problems);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            problems.add("interrupted");
         } catch (Exception e) {
-            log.warn("FCSearch failed on {}: {}", camera.getIpAddress(), e.getMessage());
+            if (problems.size() < 5) {
+                problems.add(String.valueOf(e.getMessage()));
+            }
+        }
+    }
+
+    private void searchSdWindowPages(CameraConfig camera, LocalDateTime zFrom, LocalDateTime zTo,
+                                     Map<String, SdPicture> out, List<String> problems) throws Exception {
+        String searchId = java.util.UUID.randomUUID().toString().toUpperCase(Locale.ROOT);
+        Integer known = sdVariantByCamera.get(camera.getId());
+        int variant = known != null ? known : 0;
+        boolean altSpelling = false;
+        boolean retryingSpelling = false;
+        boolean cutOff = false;
+        int position = 0;
+        int count = 0;
+        java.util.Set<String> seenHere = new HashSet<>();
+        for (int page = 0; page < SD_MAX_PAGES; page++) {
+            SdPage result;
+            if (page == 0 && known == null) {
+                // First contact: find a request form this firmware answers with pictures.
+                result = null;
+                Exception last = null;
+                for (int v = 0; v < SD_DESCRIPTORS.length; v++) {
+                    try {
+                        SdPage attempt = fetchSdPage(camera, zFrom, zTo, searchId, 0, v, false);
+                        if (result == null) {
+                            result = attempt;
+                            variant = v;
+                        }
+                        if (!attempt.items.isEmpty()) {
+                            result = attempt;
+                            variant = v;
+                            sdVariantByCamera.put(camera.getId(), v);
+                            log.info("Memory-card picture search on {} works with request form {} ({})",
+                                    camera.getIpAddress(), v, SD_DESCRIPTORS[v] != null ? SD_DESCRIPTORS[v] : "no filter");
+                            break;
+                        }
+                    } catch (InterruptedException e) {
+                        throw e;
+                    } catch (Exception e) {
+                        last = e;
+                        log.debug("Memory-card search form {} failed on {}: {}", v, camera.getIpAddress(), e.getMessage());
+                    }
+                }
+                if (result == null) {
+                    throw last != null ? last : new IOException("memory-card search failed");
+                }
+            } else if (retryingSpelling) {
+                // Second try of a repeated page, with the other spelling of the offset element. Any
+                // answer that brings nothing new means the offset cannot be used: split the window.
+                retryingSpelling = false;
+                try {
+                    result = fetchSdPage(camera, zFrom, zTo, searchId, position, variant, true);
+                } catch (InterruptedException e) {
+                    throw e;
+                } catch (Exception e) {
+                    result = new SdPage();
+                }
+                boolean anyNew = false;
+                for (SdPicture p : result.items) {
+                    anyNew |= !seenHere.contains(p.name);
+                }
+                if (!anyNew) {
+                    cutOff = true;
+                    break;
+                }
+            } else {
+                result = fetchSdPage(camera, zFrom, zTo, searchId, position, variant, altSpelling);
+            }
+            int fresh = 0;
+            for (SdPicture p : result.items) {
+                if (seenHere.add(p.name)) {
+                    fresh++;
+                }
+                out.putIfAbsent(p.name, p);
+            }
+            count += fresh;
+            if (result.items.isEmpty() || !result.more) {
+                break;
+            }
+            if (fresh == 0) {
+                // The camera repeated a page: it ignored the offset. Try the other spelling once.
+                if (!altSpelling) {
+                    altSpelling = true;
+                    retryingSpelling = true;
+                    continue;
+                }
+                cutOff = true;
+                break;
+            }
+            position += result.items.size();
+            if (page == SD_MAX_PAGES - 1) {
+                cutOff = true;
+            }
+        }
+        if (cutOff || count >= SD_SUSPECT_CAP || (count >= 1000 && count % 1000 == 0)) {
+            long seconds = Duration.between(zFrom, zTo).getSeconds();
+            if (seconds > 60) {
+                LocalDateTime mid = zFrom.plusSeconds(seconds / 2);
+                searchSdWindow(camera, zFrom, mid, out, problems);
+                searchSdWindow(camera, mid, zTo, out, problems);
+            } else if (cutOff) {
+                problems.add("the camera did not return every picture around " + zFrom);
+            }
+        }
+    }
+
+    /** One page of a memory-card picture search. Throws when the camera refuses the request. */
+    private SdPage fetchSdPage(CameraConfig camera, LocalDateTime zFrom, LocalDateTime zTo, String searchId,
+                               int position, int variant, boolean altSpelling) throws Exception {
+        String descriptor = SD_DESCRIPTORS[variant];
+        String body = "<?xml version=\"1.0\" encoding=\"utf-8\"?>"
+                + "<CMSearchDescription>"
+                + "<searchID>" + searchId + "</searchID>"
+                + "<trackIDList><trackID>103</trackID></trackIDList>"
+                + "<timeSpanList><timeSpan>"
+                + "<startTime>" + zFrom.format(SD_Z_FMT) + "</startTime>"
+                + "<endTime>" + zTo.format(SD_Z_FMT) + "</endTime>"
+                + "</timeSpan></timeSpanList>"
+                + (descriptor != null ? "<contentTypeList><contentType>metadata</contentType></contentTypeList>" : "")
+                + "<maxResults>" + SD_PAGE_SIZE + "</maxResults>"
+                // "Postion" is the spelling of the camera's own schema; a few firmwares want it spelled right.
+                + (altSpelling ? "<searchResultPosition>" + position + "</searchResultPosition>"
+                        : "<searchResultPostion>" + position + "</searchResultPostion>")
+                + (descriptor != null ? "<metadataList><metadataDescriptor>" + descriptor
+                        + "</metadataDescriptor></metadataList>" : "")
+                + "</CMSearchDescription>";
+        HttpResponse<String> response = send(camera, "POST", buildUrl(camera, "/ISAPI/ContentMgmt/search"),
+                body, "application/xml", HttpResponse.BodyHandlers.ofString());
+        String xml = response.body();
+        if (response.statusCode() != 200 || xml == null || !xml.contains("CMSearchResult")) {
+            String reason = xml == null ? "" : xml.replaceAll("<[^>]+>", " ").replaceAll("\\s+", " ").trim();
+            if (reason.length() > 200) {
+                reason = reason.substring(0, 200);
+            }
+            throw new IOException("memory-card picture search: HTTP " + response.statusCode()
+                    + (reason.isEmpty() ? "" : " (" + reason + ")"));
+        }
+        SdPage page = new SdPage();
+        page.items.addAll(parseSdSearchResult(xml));
+        String status = findRegex(xml, "<responseStatusStrg>\\s*([^<]+?)\\s*</responseStatusStrg>");
+        page.more = status != null && status.trim().equalsIgnoreCase("MORE");
+        return page;
+    }
+
+    /** Parse the {@code searchMatchItem}s of a CMSearchResult (any XML namespace). */
+    static List<SdPicture> parseSdSearchResult(String xml) {
+        List<SdPicture> out = new ArrayList<>();
+        if (xml == null) {
+            return out;
+        }
+        String[] chunks = xml.split("<searchMatchItem[^>]*>");
+        for (int i = 1; i < chunks.length; i++) {
+            String chunk = chunks[i];
+            String uri = unescapeXml(findRegex(chunk, "<playbackURI>\\s*([^<]+?)\\s*</playbackURI>"));
+            if (uri == null || uri.isBlank()) {
+                continue;
+            }
+            String name = null;
+            long size = 0;
+            String startParam = null;
+            int q = uri.indexOf('?');
+            if (q >= 0) {
+                for (String pair : uri.substring(q + 1).split("&")) {
+                    int eq = pair.indexOf('=');
+                    if (eq <= 0) {
+                        continue;
+                    }
+                    String key = pair.substring(0, eq).toLowerCase(Locale.ROOT);
+                    String value = pair.substring(eq + 1);
+                    switch (key) {
+                        case "name" -> name = value;
+                        case "starttime" -> startParam = value;
+                        case "size" -> {
+                            try {
+                                size = Long.parseLong(value.trim());
+                            } catch (NumberFormatException ignored) { }
+                        }
+                        default -> { }
+                    }
+                }
+            }
+            String start = findRegex(chunk, "<startTime>\\s*([^<]+?)\\s*</startTime>");
+            LocalDateTime zTime = parseSdTime(start != null ? start : startParam);
+            LocalDateTime nameTime = null;
+            if (name != null) {
+                Matcher m = SD_NAME_TIME.matcher(name);
+                if (m.find()) {
+                    try {
+                        nameTime = LocalDateTime.parse(m.group(1), SD_NAME_FMT);
+                    } catch (Exception ignored) { }
+                }
+            }
+            if (name == null || name.isBlank()) {
+                name = (startParam != null ? startParam : String.valueOf(start)) + "_" + size;
+            }
+            String descriptor = findRegex(chunk, "<metadataDescriptor>\\s*([^<]+?)\\s*</metadataDescriptor>");
+            descriptor = descriptor == null ? ""
+                    : descriptor.substring(descriptor.lastIndexOf('/') + 1).toLowerCase(Locale.ROOT);
+            out.add(new SdPicture(name, uri, size, descriptor, nameTime, zTime));
+        }
+        return out;
+    }
+
+    /** "2022-10-25T11:26:30Z" or "20221025T112630Z" as the digits read (no zone conversion). */
+    private static LocalDateTime parseSdTime(String value) {
+        if (value == null) {
             return null;
         }
+        String digits = value.replaceAll("[^0-9]", "");
+        if (digits.length() < 14) {
+            return null;
+        }
+        try {
+            return LocalDateTime.parse(digits.substring(0, 14), SD_NAME_FMT);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /**
+     * Download one memory-card picture. Firmware differs in how it hands files out, so several ways
+     * are tried (the one that worked last goes first): fetching the address the camera gave, and
+     * the download service with that address in the request body (GET, then POST).
+     */
+    public Optional<byte[]> downloadSdPicture(CameraConfig camera, SdPicture picture) {
+        List<String> methods = new ArrayList<>(List.of("DIRECT", "DOWNLOAD_GET", "DOWNLOAD_POST"));
+        String preferred = sdDownloadMethodByCamera.get(camera.getId());
+        if (preferred != null && methods.remove(preferred)) {
+            methods.add(0, preferred);
+        }
+        String lastProblem = null;
+        for (String method : methods) {
+            try {
+                HttpResponse<byte[]> response;
+                if (method.equals("DIRECT")) {
+                    String uri = picture.playbackUri;
+                    int scheme = uri.indexOf("://");
+                    int slash = scheme < 0 ? -1 : uri.indexOf('/', scheme + 3);
+                    if (slash < 0) {
+                        continue;
+                    }
+                    String rest = uri.substring(slash).replace(" ", "%20");
+                    if (!uri.regionMatches(true, 0, "http", 0, 4) && !rest.startsWith("/ISAPI/")) {
+                        rest = "/ISAPI" + rest; // rtsp://host/Streaming/tracks/... -> the HTTP form of the same file
+                    }
+                    response = send(camera, "GET", buildUrl(camera, rest), (byte[]) null, null,
+                            HttpResponse.BodyHandlers.ofByteArray());
+                } else {
+                    String body = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><downloadRequest><playbackURI>"
+                            + escapeXml(picture.playbackUri) + "</playbackURI></downloadRequest>";
+                    response = send(camera, method.equals("DOWNLOAD_GET") ? "GET" : "POST",
+                            buildUrl(camera, "/ISAPI/ContentMgmt/download"),
+                            body.getBytes(StandardCharsets.UTF_8), "application/xml",
+                            HttpResponse.BodyHandlers.ofByteArray());
+                }
+                byte[] image = response.statusCode() == 200 ? extractImage(response.body()) : null;
+                if (isImage(image)) {
+                    if (!method.equals(preferred)) {
+                        sdDownloadMethodByCamera.put(camera.getId(), method);
+                        log.info("Memory-card pictures of {} are downloaded with method {}",
+                                camera.getIpAddress(), method);
+                    }
+                    return Optional.of(image);
+                }
+                lastProblem = method + ": HTTP " + response.statusCode()
+                        + (response.body() != null && response.body().length > 0 ? " (" + preview(response.body()) + ")" : "");
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return Optional.empty();
+            } catch (Exception e) {
+                lastProblem = method + ": " + e.getMessage();
+            }
+        }
+        log.warn("Memory-card picture {} of {} could not be downloaded: {}", picture.name,
+                camera.getIpAddress(), lastProblem);
+        return Optional.empty();
     }
 
     private static int countOccurrences(String text, String token) {
@@ -563,8 +1167,14 @@ public class HikvisionIsapiClient {
         }
     }
 
-    private List<FaceComparison> parseFcSearchResult(String xml) {
+    /**
+     * Parse FCSearch {@code <MatchElement>}s. With {@code includeUnmatched} false only library
+     * matches are returned (attendance pipeline); with true, faces that matched nobody are kept
+     * too, as {@code known == false} with name / ID number / PID null.
+     */
+    static List<FaceComparison> parseFcSearchResult(String xml, boolean includeUnmatched) {
         List<FaceComparison> out = new ArrayList<>();
+        if (xml == null) return out;
         // One chunk per captured face. The person's fields appear before the
         // PersonInfoExtendList block, so the first occurrence in a chunk is the person.
         for (String chunk : xml.split("<MatchElement>")) {
@@ -575,12 +1185,19 @@ public class HikvisionIsapiClient {
             Double similarity = normalizeSimilarity(
                     parseDouble(findRegex(chunk, "<similarity>\\s*([^<]+?)\\s*</similarity>")));
             String snapTime = findRegex(chunk, "<snapTime>\\s*([^<]+?)\\s*</snapTime>");
-            if ((name == null && cert == null) || snapTime == null) continue; // no library match / no time
+            if (snapTime == null) continue; // no time
+            boolean known = name != null || cert != null;
+            if (!known && !includeUnmatched) continue; // no library match
             Long millis = parseTime(snapTime);
             if (millis == null) continue;
             String facePic = unescapeXml(findRegex(chunk, "<facePicURL>\\s*([^<]+?)\\s*</facePicURL>"));
             String snapPic = unescapeXml(findRegex(chunk, "<snapPicURL>\\s*([^<]+?)\\s*</snapPicURL>"));
-            out.add(new FaceComparison(snapTime, millis, name, cert, pid, similarity, facePic, snapPic));
+            if (!known) {
+                // A PID of a face that matched nobody is not a library person; drop it.
+                out.add(new FaceComparison(snapTime, millis, null, null, null, similarity, null, snapPic, false));
+            } else {
+                out.add(new FaceComparison(snapTime, millis, name, cert, pid, similarity, facePic, snapPic, true));
+            }
         }
         return out;
     }
@@ -1186,7 +1803,7 @@ public class HikvisionIsapiClient {
         return null;
     }
 
-    private Double parseDouble(String value) {
+    private static Double parseDouble(String value) {
         if (value == null || value.isBlank()) return null;
         try {
             return Double.parseDouble(value.trim());
@@ -1196,7 +1813,7 @@ public class HikvisionIsapiClient {
     }
 
     /** Handles "2026-09-29T10:00:00", "2026-09-29T10:00:00+03:00" and "...Z". */
-    private Long parseTime(String value) {
+    private static Long parseTime(String value) {
         if (value == null || value.isBlank()) return null;
         String v = value.trim();
         try {

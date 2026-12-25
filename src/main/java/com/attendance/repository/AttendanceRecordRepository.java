@@ -21,6 +21,9 @@ public interface AttendanceRecordRepository extends JpaRepository<AttendanceReco
 
     Optional<AttendanceRecord> findByEmployeeIdAndAttendanceDate(Long employeeId, LocalDate date);
 
+    /** As above, but tolerant of duplicate rows for the day: the oldest one wins. */
+    Optional<AttendanceRecord> findFirstByEmployeeIdAndAttendanceDateOrderByIdAsc(Long employeeId, LocalDate date);
+
     @Query("SELECT ar FROM AttendanceRecord ar WHERE ar.attendanceDate = :date AND ar.checkOut IS NULL")
     List<AttendanceRecord> findCheckedInNotOut(@Param("date") LocalDate date);
 
