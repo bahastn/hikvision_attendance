@@ -66,6 +66,32 @@ public class CameraPhoto {
     private Double similarity;
 
     /**
+     * Which recognizer placed a known face: {@code CAMERA}, {@code INSIGHTFACE}, {@code MANUAL}
+     * (recorded by hand) or {@code REVIEW} (confirmed in the review queue). Null for unknown faces
+     * and for rows written before this column existed (a known face then counts as CAMERA).
+     */
+    @Column(name = "recognition_source", length = 20)
+    private String recognitionSource;
+
+    /** For an unknown face: the employee InsightFace guessed best, even below the match threshold. */
+    @Column(name = "insightface_guess_code", length = 64)
+    private String insightfaceGuessCode;
+
+    @Column(name = "insightface_guess_name")
+    private String insightfaceGuessName;
+
+    /** The guess's cosine score (0..1). */
+    @Column(name = "insightface_score")
+    private Double insightfaceScore;
+
+    /**
+     * Why InsightFace did not match the unknown face: NO_FACE, LOW_QUALITY:&lt;issue&gt;, BELOW_LOW,
+     * EMPTY_GALLERY, etc. The main tool for tuning recognition.
+     */
+    @Column(name = "insightface_reason", length = 64)
+    private String insightfaceReason;
+
+    /**
      * True when a user assigned this (unmatched) photo to an employee by hand and recorded their
      * attendance from it on the Camera Photos page. Null for older rows (= false).
      */

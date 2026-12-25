@@ -106,16 +106,30 @@ class InsightFaceServiceTest {
     }
 
     @Test
-    void lowConfidenceIsNoMatch() {
+    void lowConfidenceIsNoMatchButKeepsBestGuess() {
         when(client.isEnabled()).thenReturn(true);
         when(client.embed(any())).thenReturn(List.of(probeFace(new float[]{1f, 0f}, 0.95)));
         when(gallery.snapshot()).thenReturn(singleSampleGallery(5L, new float[]{1f, 5f})); // cosine ~0.196
-        // employeeRepository not consulted because band is NO_MATCH before the lookup
+        when(employeeRepository.findById(5L)).thenReturn(Optional.of(activeEmployee(5L, "E5")));
+
+        InsightFaceService.RecognitionResult result = service.recognize(new byte[]{9});
+        assertEquals(FaceMatcher.Band.NO_MATCH, result.band());
+        // Below the low threshold, so nothing is recorded, but the best-scoring (active) employee is
+        // kept as a non-binding best guess that is shown on the unknown capture for tuning.
+        assertEquals("E5", result.candidate().getEmployeeId());
+        assertEquals("BELOW_LOW", result.reason());
+    }
+
+    @Test
+    void lowConfidenceBestGuessOmitsInactiveEmployee() {
+        when(client.isEnabled()).thenReturn(true);
+        when(client.embed(any())).thenReturn(List.of(probeFace(new float[]{1f, 0f}, 0.95)));
+        when(gallery.snapshot()).thenReturn(singleSampleGallery(5L, new float[]{1f, 5f}));
+        when(employeeRepository.findById(5L)).thenReturn(Optional.empty()); // deactivated / removed
 
         InsightFaceService.RecognitionResult result = service.recognize(new byte[]{9});
         assertEquals(FaceMatcher.Band.NO_MATCH, result.band());
         assertNull(result.candidate());
-        verify(employeeRepository, never()).findById(anyLong());
     }
 
     @Test

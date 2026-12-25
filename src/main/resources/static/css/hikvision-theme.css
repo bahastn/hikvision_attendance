@@ -685,6 +685,13 @@ body {
 .badge-leave { background-color: rgba(30, 136, 229, 0.1); color: var(--hk-info); }
 .badge-unknown { background-color: rgba(136, 136, 136, 0.1); color: var(--hk-text-muted); }
 
+/* Recognizer badges (who matched a face): used on the attendance list and camera-photo cards. */
+.cp-rec { display:inline-block; padding:2px 7px; border-radius:4px; font-size:11px; font-weight:700; white-space:nowrap; }
+.cp-rec.rec-camera { background:#e3f0fc; color:#0b5394; }
+.cp-rec.rec-insightface { background:#efe6fb; color:#5b2ca0; }
+.cp-rec.rec-manual { background:#e9eef0; color:#455a64; }
+.cp-rec.rec-review { background:#fff2d6; color:#8a5a00; }
+
 /* ==================== BUTTONS ==================== */
 .btn {
     display: inline-flex;

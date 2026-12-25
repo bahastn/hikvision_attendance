@@ -645,6 +645,23 @@ class AttendanceApp {
         return `<span class="badge badge-absent">${this.translate('workStateNone', '—')}</span>`;
     }
 
+    /**
+     * Badge naming who recognized a record: "Camera 87%", "InsightFace 72%", "Manual", "Review".
+     * A missing source means an older row from the plain camera path, shown as Camera.
+     */
+    recognizerBadge(source, score) {
+        const map = {
+            CAMERA:      { cls: 'rec-camera',      key: 'badge.recognizer.camera',      label: 'Camera',      score: true },
+            INSIGHTFACE: { cls: 'rec-insightface', key: 'badge.recognizer.insightface', label: 'InsightFace', score: true },
+            MANUAL:      { cls: 'rec-manual',      key: 'badge.recognizer.manual',      label: 'Manual',      score: false },
+            REVIEW:      { cls: 'rec-review',      key: 'badge.recognizer.review',      label: 'Review',      score: true }
+        };
+        const m = map[source] || map.CAMERA;
+        let text = this.translate(m.key, m.label);
+        if (m.score && typeof score === 'number') text += ' ' + Math.round(score) + '%';
+        return `<span class="cp-rec ${m.cls}">${this.escapeHtml(text)}</span>`;
+    }
+
     /** Direction of the latest camera event on a record / live detection: 'IN' or 'OUT'. */
     directionOf(record) {
         if (record && (record.direction === 'IN' || record.direction === 'OUT')) return record.direction;
@@ -760,7 +777,7 @@ class AttendanceApp {
         if (!tbody) return;
 
         if (records.length === 0) {
-            tbody.innerHTML = `<tr><td colspan="10" style="text-align:center;color:var(--hk-text-muted)">${this.translate('noRecords', 'No records found')}</td></tr>`;
+            tbody.innerHTML = `<tr><td colspan="11" style="text-align:center;color:var(--hk-text-muted)">${this.translate('noRecords', 'No records found')}</td></tr>`;
             this.renderWorkStateCounts(records);
             return;
         }
@@ -781,6 +798,7 @@ class AttendanceApp {
                 <td>${record.workHours ? record.workHours.toFixed(2) + 'h' : '-'}</td>
                 <td><span class="badge badge-${status.toLowerCase()}">${this.getStatusLabel(status)}</span></td>
                 <td>${this.workStateBadge(record)}</td>
+                <td>${this.recognizerBadge(record.recognitionSource, record.similarityScore)}</td>
                 <td>
                     <button class="btn btn-sm btn-secondary btn-icon" onclick="app.manualCheckout(${record.id})"
                         ${record.checkOut ? 'disabled' : ''} title="${this.translate('checkOutAction', 'Check Out')}">

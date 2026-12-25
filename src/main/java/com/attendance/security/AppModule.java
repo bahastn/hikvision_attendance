@@ -19,6 +19,7 @@ public enum AppModule {
     SHIFTS(false),
     CAMERAS(false),
     FACE_RECOGNITION(false),
+    FACE_EXCLUSION(false),
     SETTINGS(false),
     USER_MANAGEMENT(false);
 

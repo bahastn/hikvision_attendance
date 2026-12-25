@@ -110,6 +110,63 @@
         @media (max-width: 560px) {
             .cp-filter-panel .col-3, .cp-filter-panel .col-6 { flex: 0 0 100%; max-width: 100%; }
         }
+
+        /* --- Recognizer badge: who matched the face (camera / InsightFace / manual / review). --- */
+        .cp-rec { display:inline-block; padding:2px 7px; border-radius:4px; font-size:11px; font-weight:700; white-space:nowrap; }
+        .cp-rec.rec-camera { background:#e3f0fc; color:#0b5394; }
+        .cp-rec.rec-insightface { background:#efe6fb; color:#5b2ca0; }
+        .cp-rec.rec-manual { background:#e9eef0; color:#455a64; }
+        .cp-rec.rec-review { background:#fff2d6; color:#8a5a00; }
+        .cp-thumb .cp-rec { position:absolute; top:8px; inset-inline-start:8px; box-shadow:0 1px 3px rgba(0,0,0,0.2); }
+        /* InsightFace best guess on an unknown card. */
+        .cp-guess { font-size:11px; color:#5b2ca0; margin-top:2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+        .cp-guess .cp-guess-reason { color:var(--hk-text-muted); }
+
+        /* --- Today counters. --- */
+        .cp-counters { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:14px; align-items:center; }
+        .cp-counters > .cp-counters-label { font-size:12px; color:var(--hk-text-muted); font-weight:600; }
+        .cp-counter { display:inline-flex; align-items:center; gap:6px; padding:5px 12px; border-radius:6px; font-size:12px; border:1px solid var(--hk-border); background:#fff; }
+        .cp-counter strong { font-size:15px; }
+        .cp-counter.c-camera { border-color:#bcd9f5; } .cp-counter.c-camera strong { color:#0b5394; }
+        .cp-counter.c-insightface { border-color:#d7c3f1; } .cp-counter.c-insightface strong { color:#5b2ca0; }
+        .cp-counter.c-review { border-color:#f1dca6; } .cp-counter.c-review strong { color:#8a5a00; }
+        .cp-counter.c-excluded { border-color:#e2b8b8; } .cp-counter.c-excluded strong { color:#8f1d1d; }
+
+        /* --- Tabs: captures vs excluded people. --- */
+        .cp-tabs { display:flex; gap:6px; border-bottom:2px solid var(--hk-border); margin-bottom:16px; }
+        .cp-tab { padding:8px 16px; border:none; background:none; font-size:14px; font-weight:600; color:var(--hk-text-muted); cursor:pointer; border-bottom:3px solid transparent; margin-bottom:-2px; }
+        .cp-tab.active { color:var(--hk-primary); border-bottom-color:var(--hk-primary); }
+
+        /* Exclude button on an unknown card. */
+        .cp-actions .btn.btn-exclude { background:#8f1d1d; border-color:#8f1d1d; color:#fff; }
+        .cp-actions .btn.btn-exclude:hover { background:#761818; }
+        .cp-off-note { background:#fff6e5; border:1px solid #f6dcaa; color:#9a5b00; padding:10px 14px; border-radius:8px; font-size:13px; margin-bottom:14px; }
+
+        /* --- Excluded-people panel. --- */
+        .cx-toolbar { display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin-bottom:14px; }
+        .cx-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(260px,1fr)); gap:15px; }
+        .cx-card { border:1px solid var(--hk-border); border-radius:8px; background:#fff; padding:12px; display:flex; flex-direction:column; gap:8px; }
+        .cx-card-head { display:flex; justify-content:space-between; align-items:flex-start; gap:8px; }
+        .cx-label { font-weight:600; font-size:14px; word-break:break-word; }
+        .cx-note { font-size:12px; color:var(--hk-text-muted); word-break:break-word; }
+        .cx-counts { display:flex; flex-wrap:wrap; gap:8px; font-size:11px; }
+        .cx-counts span { background:#f3f4f6; border-radius:4px; padding:2px 7px; }
+        .cx-thumbs { display:flex; flex-wrap:wrap; gap:6px; }
+        .cx-thumb { position:relative; width:56px; height:56px; border-radius:6px; overflow:hidden; background:#eef0f2; }
+        .cx-thumb img { width:100%; height:100%; object-fit:cover; }
+        .cx-thumb .cx-del { position:absolute; top:1px; inset-inline-end:1px; width:18px; height:18px; border:none; border-radius:50%; background:rgba(143,29,29,0.85); color:#fff; font-size:10px; line-height:18px; cursor:pointer; padding:0; }
+        .cx-card-actions { display:flex; flex-wrap:wrap; gap:6px; margin-top:auto; }
+        .cx-card-actions .btn { font-size:12px; padding:5px 8px; }
+
+        /* --- Find other captures of the same person. --- */
+        .cp-find { margin-top:16px; border-top:1px solid var(--hk-border); padding-top:14px; }
+        .cp-find-head { display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:10px; }
+        .cp-find-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:10px; }
+        .cp-find-card { border:1px solid var(--hk-border); border-radius:6px; overflow:hidden; font-size:11px; }
+        .cp-find-card img { width:100%; aspect-ratio:1/1; object-fit:cover; display:block; }
+        .cp-find-card .cp-find-body { padding:6px; display:flex; flex-direction:column; gap:4px; }
+        .cp-find-btns { display:flex; gap:4px; }
+        .cp-find-btns .btn { flex:1; font-size:10px; padding:4px 2px; }
     </style>
 
     <!-- Pending verification: uncertain InsightFace suggestions awaiting a human decision.
@@ -162,6 +219,28 @@
             </div>
         </div>
         <div class="card-body">
+            <!-- Today counters: matched by camera / InsightFace, sent to review, excluded. -->
+            <div class="cp-counters" id="cp-counters" style="display:none;">
+                <span class="cp-counters-label" th:text="#{cameraPhotos.countersTitle}">Today</span>
+                <span class="cp-counter c-camera"><strong id="cp-c-camera">0</strong> <span th:text="#{cameraPhotos.counterCamera}">Matched by camera</span></span>
+                <span class="cp-counter c-insightface"><strong id="cp-c-insightface">0</strong> <span th:text="#{cameraPhotos.counterInsightface}">Matched by InsightFace</span></span>
+                <span class="cp-counter c-review"><strong id="cp-c-review">0</strong> <span th:text="#{cameraPhotos.counterReview}">Sent to review</span></span>
+                <span class="cp-counter c-excluded"><strong id="cp-c-excluded">0</strong> <span th:text="#{cameraPhotos.counterExcluded}">Excluded</span></span>
+            </div>
+
+            <!-- Shown when InsightFace is off: matching and the exclusion list are inactive. -->
+            <div class="cp-off-note" id="cp-off-note" style="display:none;">
+                <i class="fas fa-circle-info"></i>
+                <span th:text="#{cameraPhotos.insightfaceOff}">InsightFace is turned off, so automatic matching and the exclusion list are not active.</span>
+            </div>
+
+            <!-- Tabs: captures vs excluded people (the excluded tab is hidden without permission). -->
+            <div class="cp-tabs" id="cp-tabs">
+                <button type="button" class="cp-tab active" id="cp-tab-captures" th:text="#{cameraPhotos.tabCaptures}">Captures</button>
+                <button type="button" class="cp-tab" id="cp-tab-excluded" style="display:none;" th:text="#{cameraPhotos.tabExcluded}">Excluded people</button>
+            </div>
+
+            <div id="cp-panel-captures">
             <!-- Filters -->
             <div class="cp-filter-panel">
                 <div class="row">
@@ -239,6 +318,22 @@
                         <option value="48">48</option>
                         <option value="96">96</option>
                     </select>
+                </div>
+            </div>
+            </div><!-- /#cp-panel-captures -->
+
+            <!-- Excluded-people panel (FACE_EXCLUSION VIEW). Hidden until the tab is opened. -->
+            <div id="cp-panel-excluded" style="display:none;">
+                <div class="cx-toolbar">
+                    <button class="btn btn-secondary" id="cx-btn-refresh" type="button">
+                        <i class="fas fa-redo"></i> <span th:text="#{common.refresh}">Refresh</span>
+                    </button>
+                    <button class="btn btn-primary" id="cx-btn-add" type="button" style="display:none;">
+                        <i class="fas fa-user-plus"></i> <span th:text="#{faceExclusion.addPerson}">Add person</span>
+                    </button>
+                </div>
+                <div id="cx-container">
+                    <div class="cp-empty"><i class="fas fa-spinner fa-spin fa-2x"></i></div>
                 </div>
             </div>
         </div>
@@ -407,6 +502,108 @@
                     </button>
                 </div>
             </form>
+            <!-- After a by-hand record: the photo-sample outcome and "find other captures". -->
+            <div id="cp-att-result" style="display:none;">
+                <div class="modal-body">
+                    <div id="cp-att-result-summary" style="font-size:13px;"></div>
+                    <div class="cp-find" id="cp-att-find" style="display:none;">
+                        <div class="cp-find-head">
+                            <strong id="cp-att-find-title"></strong>
+                            <button type="button" class="btn btn-sm btn-success" id="cp-att-find-all">
+                                <i class="fas fa-check-double"></i> <span th:text="#{cameraPhotos.recordAll}">Record all</span>
+                            </button>
+                        </div>
+                        <div class="cp-find-grid" id="cp-att-find-grid"></div>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" id="cp-att-find-btn">
+                        <i class="fas fa-magnifying-glass"></i> <span th:text="#{cameraPhotos.findOthers}">Find other captures of this person</span>
+                    </button>
+                    <button type="button" class="btn btn-primary" id="cp-att-done" th:text="#{common.close}">Close</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Add an unknown capture to the exclusion list (FACE_EXCLUSION MODIFY) -->
+    <div class="modal-overlay" id="cx-exclude-modal">
+        <div class="modal">
+            <div class="modal-header">
+                <h3 th:text="#{faceExclusion.excludeTitle}">Add to the exclusion list</h3>
+                <button class="modal-close" type="button" id="cx-exclude-close">&times;</button>
+            </div>
+            <form id="cx-exclude-form">
+                <div class="modal-body">
+                    <div class="row">
+                        <div class="col-4">
+                            <div class="form-group" style="text-align:center;">
+                                <img id="cx-exclude-preview" class="capture-preview" src="" alt="">
+                            </div>
+                        </div>
+                        <div class="col-8">
+                            <p style="font-size:13px;color:var(--hk-text-muted);margin-bottom:10px;" th:text="#{faceExclusion.excludeHint}">Faces on the exclusion list are never matched to employees.</p>
+                            <div class="form-group">
+                                <label class="form-label" for="cx-exclude-person" th:text="#{faceExclusion.person}">Person</label>
+                                <select class="form-control" id="cx-exclude-person"></select>
+                            </div>
+                            <div id="cx-exclude-new" style="display:none;">
+                                <div class="form-group">
+                                    <label class="form-label" for="cx-exclude-label" th:text="#{faceExclusion.label}">Label</label>
+                                    <input type="text" class="form-control" id="cx-exclude-label"
+                                           th:placeholder="#{faceExclusion.labelPlaceholder}" placeholder="e.g. Guard at gate 2">
+                                </div>
+                                <div class="form-group">
+                                    <label class="form-label" for="cx-exclude-note" th:text="#{faceExclusion.note}">Note (optional)</label>
+                                    <input type="text" class="form-control" id="cx-exclude-note">
+                                </div>
+                            </div>
+                            <div class="form-group" style="margin-top:6px;">
+                                <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;">
+                                    <input type="checkbox" id="cx-exclude-remove" style="width:auto;">
+                                    <span>
+                                        <span th:text="#{faceExclusion.removeSimilar}">Also remove similar captures from the library now</span>
+                                        <span style="color:var(--hk-text-muted);" id="cx-exclude-remove-days"></span>
+                                    </span>
+                                </label>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" id="cx-exclude-cancel" th:text="#{employees.form.cancel}">Cancel</button>
+                    <button type="submit" class="btn btn-danger" id="cx-exclude-save">
+                        <i class="fas fa-user-slash"></i> <span th:text="#{faceExclusion.save}">Add to list</span>
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Create / edit an excluded person -->
+    <div class="modal-overlay" id="cx-person-modal">
+        <div class="modal" style="max-width:480px;">
+            <div class="modal-header">
+                <h3 id="cx-person-title" th:text="#{faceExclusion.editTitle}">Edit person</h3>
+                <button class="modal-close" type="button" id="cx-person-close">&times;</button>
+            </div>
+            <form id="cx-person-form">
+                <div class="modal-body">
+                    <div class="form-group">
+                        <label class="form-label" for="cx-person-label" th:text="#{faceExclusion.label}">Label</label>
+                        <input type="text" class="form-control" id="cx-person-label" required
+                               th:placeholder="#{faceExclusion.labelPlaceholder}" placeholder="e.g. Guard at gate 2">
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label" for="cx-person-note" th:text="#{faceExclusion.note}">Note (optional)</label>
+                        <input type="text" class="form-control" id="cx-person-note">
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" id="cx-person-cancel" th:text="#{employees.form.cancel}">Cancel</button>
+                    <button type="submit" class="btn btn-primary" id="cx-person-save" th:text="#{faceExclusion.saveChanges}">Save changes</button>
+                </div>
+            </form>
         </div>
     </div>
 
@@ -460,7 +657,64 @@
         attendanceRecorded: /*[[#{cameraPhotos.attendanceRecorded}]]*/ 'Attendance recorded',
         attendanceDuplicate: /*[[#{cameraPhotos.attendanceDuplicate}]]*/ 'Already recorded (repeat sighting)',
         attendanceFailed: /*[[#{cameraPhotos.attendanceFailed}]]*/ 'Could not record attendance',
-        manualAssigned: /*[[#{cameraPhotos.manualAssigned}]]*/ 'Attendance recorded by hand'
+        manualAssigned: /*[[#{cameraPhotos.manualAssigned}]]*/ 'Attendance recorded by hand',
+
+        recCamera: /*[[#{badge.recognizer.camera}]]*/ 'Camera',
+        recInsightface: /*[[#{badge.recognizer.insightface}]]*/ 'InsightFace',
+        recManual: /*[[#{badge.recognizer.manual}]]*/ 'Manual',
+        recReview: /*[[#{badge.recognizer.review}]]*/ 'Review',
+
+        guessLabel: /*[[#{cameraPhotos.guessLabel}]]*/ 'InsightFace guess',
+        guessNoFace: /*[[#{cameraPhotos.guessNoFace}]]*/ 'No clear face found',
+        reason_NO_FACE: /*[[#{cameraPhotos.reason.NO_FACE}]]*/ 'no face detected',
+        reason_LOW_QUALITY: /*[[#{cameraPhotos.reason.LOW_QUALITY}]]*/ 'low quality',
+        reason_BELOW_LOW: /*[[#{cameraPhotos.reason.BELOW_LOW}]]*/ 'below the match threshold',
+        reason_AMBIGUOUS: /*[[#{cameraPhotos.reason.AMBIGUOUS}]]*/ 'too close to two people',
+        reason_EMPTY_GALLERY: /*[[#{cameraPhotos.reason.EMPTY_GALLERY}]]*/ 'no reference faces yet',
+        reason_EXCLUDED: /*[[#{cameraPhotos.reason.EXCLUDED}]]*/ 'on the exclusion list',
+
+        photoAdded: /*[[#{cameraPhotos.photoAdded}]]*/ "Photo added to {0}'s face photos ({1}/{2})",
+        photoNotAdded: /*[[#{cameraPhotos.photoNotAdded}]]*/ 'Photo not added: {0}',
+        pr_DUPLICATE: /*[[#{cameraPhotos.photoReason.DUPLICATE}]]*/ 'almost identical to an existing photo',
+        pr_NO_ROOM: /*[[#{cameraPhotos.photoReason.NO_ROOM}]]*/ 'photo limit reached',
+        pr_LOW_QUALITY: /*[[#{cameraPhotos.photoReason.LOW_QUALITY}]]*/ 'too blurry or low quality',
+        pr_NO_FACE: /*[[#{cameraPhotos.photoReason.NO_FACE}]]*/ 'no clear face',
+        pr_DISABLED: /*[[#{cameraPhotos.photoReason.DISABLED}]]*/ 'InsightFace is off',
+        pr_ERROR: /*[[#{cameraPhotos.photoReason.ERROR}]]*/ 'an error occurred',
+
+        findOthers: /*[[#{cameraPhotos.findOthers}]]*/ 'Find other captures of this person',
+        findOthersSearching: /*[[#{cameraPhotos.findOthersSearching}]]*/ 'Searching recent captures...',
+        findOthersNone: /*[[#{cameraPhotos.findOthersNone}]]*/ 'No other recent captures match this person.',
+        findOthersTitle: /*[[#{cameraPhotos.findOthersTitle}]]*/ 'Other recent captures of {0}',
+        recordAll: /*[[#{cameraPhotos.recordAll}]]*/ 'Record all',
+        recordAllDone: /*[[#{cameraPhotos.recordAllDone}]]*/ '{0} recorded, {1} skipped',
+        findFailed: /*[[#{cameraPhotos.findFailed}]]*/ 'Could not search for other captures',
+
+        countersTitle: /*[[#{cameraPhotos.countersTitle}]]*/ 'Today',
+
+        exclude: /*[[#{faceExclusion.exclude}]]*/ 'Exclude',
+        choosePerson: /*[[#{faceExclusion.choosePerson}]]*/ 'Choose a person',
+        newPerson: /*[[#{faceExclusion.newPerson}]]*/ 'New person',
+        removeDays: /*[[#{faceExclusion.removeSimilarDays}]]*/ 'from the last {0} days',
+        exAdded: /*[[#{faceExclusion.added}]]*/ 'Added to the exclusion list',
+        exAddedRemoved: /*[[#{faceExclusion.addedRemoved}]]*/ 'Added to the exclusion list. {0} similar captures removed.',
+        exAddFailed: /*[[#{faceExclusion.addFailed}]]*/ 'Could not add to the exclusion list',
+        exLabelRequired: /*[[#{faceExclusion.labelRequired}]]*/ 'Enter a label for the new person',
+        exEmpty: /*[[#{faceExclusion.empty}]]*/ 'No one is on the exclusion list yet.',
+        exToday: /*[[#{faceExclusion.excludedToday}]]*/ 'Today: {0}',
+        exLast7: /*[[#{faceExclusion.excludedLast7}]]*/ 'Last 7 days: {0}',
+        exPhotosCount: /*[[#{faceExclusion.photosCount}]]*/ '{0} photos',
+        exAddPhotos: /*[[#{faceExclusion.addPhotos}]]*/ 'Add photos',
+        exEditPerson: /*[[#{faceExclusion.editPerson}]]*/ 'Edit',
+        exDeletePerson: /*[[#{faceExclusion.deletePerson}]]*/ 'Delete',
+        exDeletePersonConfirm: /*[[#{faceExclusion.deletePersonConfirm}]]*/ 'Remove this person and all their photos from the exclusion list?',
+        exDeletePhotoConfirm: /*[[#{faceExclusion.deletePhotoConfirm}]]*/ 'Delete this photo?',
+        exPhotosLimit: /*[[#{faceExclusion.photosLimit}]]*/ 'Up to {0} photos per person.',
+        exUploadResult: /*[[#{faceExclusion.uploadResult}]]*/ '{0} added, {1} rejected',
+        exCreateTitle: /*[[#{faceExclusion.createTitle}]]*/ 'New excluded person',
+        exEditTitle: /*[[#{faceExclusion.editTitle}]]*/ 'Edit person',
+        exLoadFailed: /*[[#{faceExclusion.loadFailed}]]*/ 'Could not load the exclusion list',
+        exDeleted: /*[[#{faceExclusion.deleted}]]*/ 'Removed from the exclusion list'
     };
 </script>
 <script>
@@ -469,11 +723,16 @@
         const T = window.cpI18n || {};
         const POLL_MS = 2000;
         const state = { page: 0, size: 24, totalPages: 0, items: [], polling: null, wasRunning: false, enrollId: null, saving: false, seq: 0,
-                        attId: null, attSaving: false, employees: null };
+                        attId: null, attSaving: false, employees: null,
+                        insightfaceEnabled: false, removeSimilarDays: 7,
+                        excludeId: null, excludeSaving: false, excludedPersons: null, excludedTab: false,
+                        personEditId: null, personSaving: false, findEmployee: null };
 
         const $ = id => document.getElementById(id);
         const esc = v => (window.app ? app.escapeHtml(v) : String(v ?? ''));
         const toast = (msg, type) => { if (window.app) app.showToast(msg, type); };
+        /** Replace {0}, {1}, ... placeholders in a translated string. */
+        const fmt = (str, ...args) => String(str || '').replace(/\{(\d+)\}/g, (m, i) => (args[i] !== undefined ? args[i] : m));
 
         /** Server sends local times as "yyyy-MM-ddTHH:mm:ss"; show them as-is (no timezone shifting). */
         function splitDateTime(value) {
@@ -540,6 +799,49 @@
         /** A face the camera could not match (and nobody assigned yet) can be recorded for an employee by hand. */
         function canRecordAttendance(p) {
             return !!p && !p.known && p.employeeDbId == null && !!window.app && app.can('ATTENDANCE', 'MODIFY');
+        }
+        /** An unknown capture can be excluded (needs InsightFace to embed it, and the permission). */
+        function canExclude(p) {
+            return !!p && !p.known && p.employeeDbId == null && state.insightfaceEnabled
+                && !!window.app && app.can('FACE_EXCLUSION', 'MODIFY');
+        }
+        function mayViewExclusions() { return !!window.app && app.can('FACE_EXCLUSION', 'VIEW'); }
+        function mayModifyExclusions() { return !!window.app && app.can('FACE_EXCLUSION', 'MODIFY'); }
+
+        /** Badge naming the recognizer of a matched face ("Camera 87%", "InsightFace 72%", "Manual"). */
+        function recognizerBadge(p) {
+            const map = {
+                CAMERA:      { cls: 'rec-camera',      label: T.recCamera,      score: true },
+                INSIGHTFACE: { cls: 'rec-insightface', label: T.recInsightface, score: true },
+                MANUAL:      { cls: 'rec-manual',      label: T.recManual,      score: false },
+                REVIEW:      { cls: 'rec-review',      label: T.recReview,      score: true }
+            };
+            const m = map[p.recognitionSource];
+            if (!m) return '';
+            let txt = m.label;
+            if (m.score && typeof p.similarity === 'number') txt += ' ' + Math.round(p.similarity) + '%';
+            return '<span class="cp-rec ' + m.cls + '">' + esc(txt) + '</span>';
+        }
+        /** Translate a machine reason, which may be "LOW_QUALITY:blurry" (only the code is translated). */
+        function reasonText(reason) {
+            if (!reason) return '';
+            return T['reason_' + String(reason).split(':')[0]] || String(reason);
+        }
+        /** InsightFace's best guess (and why it did not match) on an unknown capture. */
+        function guessLine(p) {
+            if (p.known || !state.insightfaceEnabled) return '';
+            if (p.insightfaceGuessName) {
+                const name = (window.app && app.localizedName)
+                    ? app.localizedName(p.insightfaceGuessName, p.insightfaceGuessNameKurdish, p.insightfaceGuessName)
+                    : (p.insightfaceGuessNameKurdish || p.insightfaceGuessName);
+                const score = (typeof p.insightfaceScore === 'number') ? ' ' + Math.round(p.insightfaceScore) + '%' : '';
+                const why = p.insightfaceReason ? ' <span class="cp-guess-reason">(' + esc(reasonText(p.insightfaceReason)) + ')</span>' : '';
+                return '<div class="cp-guess" title="' + esc(T.guessLabel) + '"><i class="fas fa-lightbulb"></i> ' + esc(name + score) + why + '</div>';
+            }
+            if (p.insightfaceReason) {
+                return '<div class="cp-guess cp-guess-reason"><i class="fas fa-lightbulb"></i> ' + esc(reasonText(p.insightfaceReason)) + '</div>';
+            }
+            return '';
         }
 
         function buildParams() {
@@ -621,11 +923,15 @@
                 } else if (!p.known && p.employeeDbId != null) {
                     action += '<div class="cp-added"><i class="fas fa-check"></i> ' + esc(p.manualAttendance ? T.manualAssigned : T.added) + '</div>';
                 }
+                if (canExclude(p)) {
+                    action += '<button type="button" class="btn btn-exclude" data-exclude="' + index + '"><i class="fas fa-user-slash"></i> ' + esc(T.exclude) + '</button>';
+                }
                 // Only faces the camera matched get a (light blue) frame.
                 html += '<div class="cp-card' + (p.known ? ' cp-matched' : '') + '" tabindex="0" role="button" data-index="' + index + '">'
                     + '<div class="cp-thumb">'
                     + '<img src="' + esc(p.imageUrl || ('/api/camera-photos/' + p.id + '/image')) + '" loading="lazy" alt="' + esc(displayName(p)) + '">'
                     + directionBadge(p.direction)
+                    + recognizerBadge(p)
                     + '</div>'
                     + '<div class="cp-info">'
                     + '<div class="cp-name" title="' + esc(displayName(p)) + '">' + esc(displayName(p)) + '</div>'
@@ -633,6 +939,7 @@
                     + '<div class="cp-line" title="' + esc(p.cameraName || '') + '"><i class="fas fa-video"></i> ' + esc(p.cameraName || '-') + '</div>'
                     + '<div class="cp-line"><i class="fas fa-calendar-day"></i> ' + ltr(dt.date)
                     + ' &nbsp; <i class="fas fa-clock"></i> ' + ltr(dt.time) + '</div>'
+                    + guessLine(p)
                     + '</div>'
                     + (action ? '<div class="cp-actions">' + action + '</div>' : '')
                     + '</div>';
@@ -688,15 +995,19 @@
             const status = p.known
                 ? '<span class="cp-badge cp-known">' + esc(T.known) + '</span>'
                 : '<span class="cp-badge cp-unknown">' + esc(T.unknown) + '</span>';
+            const recBadge = recognizerBadge(p);
+            const guess = guessLine(p);
             $('cp-modal-details').innerHTML =
                   '<div><strong>' + esc(T.name) + ':</strong> ' + esc(displayName(p)) + '</div>'
                 + '<div><strong>' + esc(T.employeeId) + ':</strong> ' + esc(p.employeeCode || '-') + '</div>'
                 + '<div><strong>' + esc(T.status) + ':</strong> ' + status + '</div>'
+                + (recBadge ? '<div>' + recBadge + '</div>' : '')
                 + '<div><strong>' + esc(T.similarity) + ':</strong> ' + (typeof p.similarity === 'number' ? p.similarity.toFixed(1) + '%' : '-') + '</div>'
                 + '<div><strong>' + esc(T.camera) + ':</strong> ' + esc(p.cameraName || '-') + '</div>'
                 + '<div><strong>' + esc(T.direction) + ':</strong> ' + (directionBadge(p.direction) || '-') + '</div>'
                 + '<div><strong>' + esc(T.date) + ':</strong> ' + ltr(dt.date) + '</div>'
-                + '<div><strong>' + esc(T.time) + ':</strong> ' + ltr(dt.time) + '</div>';
+                + '<div><strong>' + esc(T.time) + ':</strong> ' + ltr(dt.time) + '</div>'
+                + (guess ? '<div style="grid-column:1/-1;">' + guess + '</div>' : '');
             $('cp-photo-modal').classList.add('active');
         }
 
@@ -800,6 +1111,9 @@
             const p = state.items[index];
             if (!canRecordAttendance(p) || state.attSaving) return;
             state.attId = p.id;
+            // Start on the form (not any leftover result view from a previous record).
+            $('cp-att-form').style.display = '';
+            $('cp-att-result').style.display = 'none';
             $('cp-att-preview').src = p.imageUrl || ('/api/camera-photos/' + p.id + '/image');
             const dt = splitDateTime(p.captureTime);
             $('cp-att-when').innerHTML = ltr(dt.date + ' ' + dt.time);
@@ -820,6 +1134,29 @@
             if (state.attSaving) return;
             $('cp-att-modal').classList.remove('active');
             state.attId = null;
+            state.findEmployee = null;
+            state.findItems = null;
+            // Restore the form so the next open starts clean.
+            $('cp-att-form').style.display = '';
+            $('cp-att-result').style.display = 'none';
+        }
+
+        /** Localized employee name from a manual-sample result (which always carries both names). */
+        function sampleName(ps) {
+            if (!ps) return '';
+            return (window.app && app.localizedName)
+                ? app.localizedName(ps.employeeName, ps.employeeNameKurdish, ps.employeeName || '')
+                : (ps.employeeNameKurdish || ps.employeeName || '');
+        }
+
+        /** Toast telling whether the capture was added to the employee's face photos. */
+        function photoSampleToast(ps) {
+            if (!ps || !ps.attempted) return; // InsightFace off, or nothing was attempted
+            if (ps.added) {
+                toast(fmt(T.photoAdded, sampleName(ps), ps.count, ps.limit), 'success');
+            } else {
+                toast(fmt(T.photoNotAdded, T['pr_' + ps.code] || ps.message || T.pr_ERROR), 'info');
+            }
         }
 
         async function saveAttendance(e) {
@@ -833,28 +1170,390 @@
             if (direction) params.append('direction', direction);
 
             const btn = $('cp-att-save');
+            const recordedPhotoId = state.attId;
             state.attSaving = true;
             btn.disabled = true;
-            let saved = false;
             try {
-                const result = await getJson('/api/camera-photos/' + state.attId + '/attendance', {
+                const result = await getJson('/api/camera-photos/' + recordedPhotoId + '/attendance', {
                     method: 'POST',
                     headers: { 'Accept': 'application/json', 'Content-Type': 'application/x-www-form-urlencoded' },
                     body: params.toString()
                 });
-                saved = true;
-                const duplicate = result && result.action === 'DUPLICATE';
+                const att = (result && result.attendance) || {};
+                const ps = result && result.photoSample;
+                const duplicate = att.action === 'DUPLICATE';
                 toast(duplicate ? T.attendanceDuplicate : T.attendanceRecorded, duplicate ? 'info' : 'success');
+                photoSampleToast(ps);
+                loadCounters();
+                loadPhotos(state.page);
+                showAttendanceResult(employeeId, recordedPhotoId, ps);
             } catch (err) {
                 toast(T.attendanceFailed + ': ' + err.message, 'error');
             } finally {
                 state.attSaving = false;
                 btn.disabled = false;
             }
-            if (saved) {
-                closeAttendance();
+        }
+
+        // ---------- after a by-hand record: photo result + "find other captures" ----------
+        function showAttendanceResult(employeeId, recordedPhotoId, ps) {
+            state.attId = null;
+            state.findEmployee = { id: employeeId, excludePhotoId: recordedPhotoId, name: sampleName(ps) };
+            state.findItems = null;
+            $('cp-att-form').style.display = 'none';
+            $('cp-att-result').style.display = '';
+            let summary = '';
+            if (ps && ps.attempted) {
+                summary = ps.added
+                    ? '<div style="color:#17692b;"><i class="fas fa-check"></i> ' + esc(fmt(T.photoAdded, sampleName(ps), ps.count, ps.limit)) + '</div>'
+                    : '<div style="color:var(--hk-text-muted);"><i class="fas fa-circle-info"></i> ' + esc(fmt(T.photoNotAdded, T['pr_' + ps.code] || ps.message || T.pr_ERROR)) + '</div>';
+            }
+            $('cp-att-result-summary').innerHTML = summary;
+            $('cp-att-find').style.display = 'none';
+            $('cp-att-find-grid').innerHTML = '';
+            $('cp-att-find-btn').style.display = '';
+            $('cp-att-find-btn').disabled = false;
+        }
+
+        async function loadFindOthers() {
+            const fe = state.findEmployee;
+            if (!fe) return;
+            const btn = $('cp-att-find-btn');
+            btn.disabled = true;
+            $('cp-att-find').style.display = '';
+            const grid = $('cp-att-find-grid');
+            grid.innerHTML = '<div class="cp-empty" style="padding:16px;"><i class="fas fa-spinner fa-spin"></i> ' + esc(T.findOthersSearching) + '</div>';
+            try {
+                const list = await getJson('/api/camera-photos/match-employee?employeeId=' + encodeURIComponent(fe.id) + '&hours=24');
+                state.findItems = (list || []).filter(m => String(m.photoId) !== String(fe.excludePhotoId));
+                renderFindOthers();
+                btn.style.display = 'none';
+            } catch (e) {
+                grid.innerHTML = '<div class="cp-empty" style="padding:16px;color:var(--hk-danger);">' + esc(T.findFailed + ': ' + e.message) + '</div>';
+                btn.disabled = false;
+            }
+        }
+
+        function renderFindOthers() {
+            const fe = state.findEmployee || {};
+            const items = state.findItems || [];
+            $('cp-att-find-title').textContent = fmt(T.findOthersTitle, fe.name || '');
+            const grid = $('cp-att-find-grid');
+            if (!items.length) {
+                $('cp-att-find-all').style.display = 'none';
+                grid.innerHTML = '<div class="cp-empty" style="padding:16px;">' + esc(T.findOthersNone) + '</div>';
+                return;
+            }
+            $('cp-att-find-all').style.display = '';
+            grid.innerHTML = items.map((m, i) => {
+                const dt = splitDateTime(m.captureTime);
+                const pct = Math.round((m.score || 0) * 100);
+                return '<div class="cp-find-card" data-find="' + i + '">'
+                    + '<img src="' + esc(m.imageUrl || ('/api/camera-photos/' + m.photoId + '/image')) + '" loading="lazy" alt="">'
+                    + '<div class="cp-find-body">'
+                    + '<div class="cp-ltr">' + esc(dt.date + ' ' + dt.time) + '</div>'
+                    + '<div class="cp-line" title="' + esc(m.cameraName || '') + '"><i class="fas fa-video"></i> ' + esc(m.cameraName || '-') + ' · ' + pct + '%</div>'
+                    + '<div class="cp-find-btns">'
+                    + '<button type="button" class="btn btn-sm btn-success" data-find-in="' + i + '">' + esc(T.checkIn) + '</button>'
+                    + '<button type="button" class="btn btn-sm btn-secondary" data-find-out="' + i + '">' + esc(T.checkOut) + '</button>'
+                    + '</div></div></div>';
+            }).join('');
+        }
+
+        async function recordFromFind(index, direction, silent) {
+            const m = (state.findItems || [])[index];
+            const fe = state.findEmployee;
+            if (!m || !fe || m.recorded) return false;
+            const params = new URLSearchParams();
+            params.append('employeeId', fe.id);
+            if (direction) params.append('direction', direction);
+            const card = $('cp-att-find-grid').querySelector('[data-find="' + index + '"]');
+            try {
+                const res = await getJson('/api/camera-photos/' + m.photoId + '/attendance', {
+                    method: 'POST',
+                    headers: { 'Accept': 'application/json', 'Content-Type': 'application/x-www-form-urlencoded' },
+                    body: params.toString()
+                });
+                m.recorded = true;
+                if (card) {
+                    card.style.opacity = '0.55';
+                    card.querySelectorAll('button').forEach(b => b.disabled = true);
+                }
+                if (!silent) {
+                    const att = (res && res.attendance) || {};
+                    toast(att.action === 'DUPLICATE' ? T.attendanceDuplicate : T.attendanceRecorded, att.action === 'DUPLICATE' ? 'info' : 'success');
+                    loadCounters();
+                    loadPhotos(state.page);
+                }
+                return true;
+            } catch (e) {
+                if (!silent) toast(T.attendanceFailed + ': ' + e.message, 'error');
+                return false;
+            }
+        }
+
+        async function recordAllFromFind() {
+            const items = state.findItems || [];
+            if (!items.length) return;
+            const btn = $('cp-att-find-all');
+            btn.disabled = true;
+            let ok = 0, skip = 0;
+            for (let i = 0; i < items.length; i++) {
+                if (items[i].recorded) continue;
+                const done = await recordFromFind(i, '', true);
+                if (done) ok++; else skip++;
+            }
+            btn.disabled = false;
+            toast(fmt(T.recordAllDone, ok, skip), 'success');
+            loadCounters();
+            loadPhotos(state.page);
+        }
+
+        // ---------- today counters + InsightFace state ----------
+        async function loadCounters() {
+            try {
+                const c = await getJson('/api/camera-photos/recognition-counters');
+                if (!c) return;
+                $('cp-c-camera').textContent = formatNumber(c.cameraMatched || 0);
+                $('cp-c-insightface').textContent = formatNumber(c.insightfaceMatched || 0);
+                $('cp-c-review').textContent = formatNumber(c.sentToReview || 0);
+                $('cp-c-excluded').textContent = formatNumber(c.excluded || 0);
+                $('cp-counters').style.display = '';
+            } catch (e) { /* counters are best-effort */ }
+        }
+
+        /** Whether InsightFace is on decides the off-note, the exclude buttons and the Excluded tab. */
+        async function loadInsightfaceState() {
+            try {
+                const s = await getJson('/api/insightface/status');
+                state.insightfaceEnabled = !!(s && s.enabled);
+            } catch (e) {
+                state.insightfaceEnabled = false;
+            }
+            $('cp-off-note').style.display = state.insightfaceEnabled ? 'none' : '';
+            if (state.insightfaceEnabled && mayViewExclusions()) {
+                $('cp-tab-excluded').style.display = '';
+                if (mayModifyExclusions()) $('cx-btn-add').style.display = '';
+            } else {
+                $('cp-tab-excluded').style.display = 'none';
+                if (state.excludedTab) switchTab(false);
+            }
+        }
+
+        // ---------- exclude an unknown capture ----------
+        async function populateExcludePersons() {
+            const select = $('cx-exclude-person');
+            let persons = [];
+            try { persons = await getJson('/api/face-exclusions/persons') || []; } catch (e) { /* new-person still works */ }
+            state.excludedPersons = persons;
+            let opts = '<option value="">' + esc(T.newPerson) + '</option>';
+            opts += persons.map(pp => '<option value="' + pp.id + '">' + esc(pp.label) + ' (' + (pp.sampleCount || 0) + ')</option>').join('');
+            select.innerHTML = opts;
+            select.value = '';
+        }
+        function toggleExcludeNew() {
+            $('cx-exclude-new').style.display = $('cx-exclude-person').value === '' ? '' : 'none';
+        }
+        async function openExclude(index) {
+            const p = state.items[index];
+            if (!canExclude(p) || state.excludeSaving) return;
+            state.excludeId = p.id;
+            $('cx-exclude-preview').src = p.imageUrl || ('/api/camera-photos/' + p.id + '/image');
+            $('cx-exclude-label').value = '';
+            $('cx-exclude-note').value = '';
+            $('cx-exclude-remove').checked = false;
+            $('cx-exclude-remove-days').textContent = ' ' + fmt(T.removeDays, state.removeSimilarDays);
+            await populateExcludePersons();
+            toggleExcludeNew();
+            $('cx-exclude-modal').classList.add('active');
+        }
+        function closeExclude() {
+            if (state.excludeSaving) return;
+            $('cx-exclude-modal').classList.remove('active');
+            state.excludeId = null;
+        }
+        async function saveExclude(e) {
+            e.preventDefault();
+            if (state.excludeSaving || state.excludeId == null) return;
+            const personId = $('cx-exclude-person').value;
+            const label = $('cx-exclude-label').value.trim();
+            if (!personId && !label) { toast(T.exLabelRequired, 'error'); return; }
+            const params = new URLSearchParams();
+            if (personId) {
+                params.append('personId', personId);
+            } else {
+                params.append('label', label);
+                const note = $('cx-exclude-note').value.trim();
+                if (note) params.append('note', note);
+            }
+            if ($('cx-exclude-remove').checked) {
+                params.append('removeSimilar', 'true');
+                params.append('removeSimilarDays', state.removeSimilarDays);
+            }
+            const btn = $('cx-exclude-save');
+            state.excludeSaving = true;
+            btn.disabled = true;
+            try {
+                const res = await getJson('/api/face-exclusions/from-capture/' + state.excludeId, {
+                    method: 'POST',
+                    headers: { 'Accept': 'application/json', 'Content-Type': 'application/x-www-form-urlencoded' },
+                    body: params.toString()
+                });
+                const removed = (res && res.removedCount) || 0;
+                toast(removed > 0 ? fmt(T.exAddedRemoved, removed) : T.exAdded, 'success');
+                closeExclude();
                 closePhoto();
+                state.excludedPersons = null;
                 loadPhotos(state.page);
+                loadCounters();
+            } catch (err) {
+                toast(T.exAddFailed + ': ' + err.message, 'error');
+            } finally {
+                state.excludeSaving = false;
+                btn.disabled = false;
+            }
+        }
+
+        // ---------- excluded-people panel ----------
+        function switchTab(toExcluded) {
+            state.excludedTab = !!toExcluded;
+            $('cp-tab-captures').classList.toggle('active', !toExcluded);
+            $('cp-tab-excluded').classList.toggle('active', !!toExcluded);
+            $('cp-panel-captures').style.display = toExcluded ? 'none' : '';
+            $('cp-panel-excluded').style.display = toExcluded ? '' : 'none';
+            if (toExcluded) loadExcluded();
+        }
+        async function loadExcluded() {
+            if (!mayViewExclusions()) return;
+            const container = $('cx-container');
+            container.innerHTML = '<div class="cp-empty"><i class="fas fa-spinner fa-spin fa-2x"></i></div>';
+            try {
+                const persons = await getJson('/api/face-exclusions/persons') || [];
+                state.excludedPersons = persons;
+                renderExcluded(persons);
+            } catch (e) {
+                container.innerHTML = '<div class="cp-empty"><i class="fas fa-exclamation-triangle fa-2x" style="color:var(--hk-danger);"></i>'
+                    + '<p>' + esc(T.exLoadFailed + ': ' + e.message) + '</p></div>';
+            }
+        }
+        function renderExcluded(persons) {
+            const container = $('cx-container');
+            if (!persons.length) {
+                container.innerHTML = '<div class="cp-empty"><i class="fas fa-user-slash fa-3x" style="opacity:0.4;"></i>'
+                    + '<p style="margin-top:12px;">' + esc(T.exEmpty) + '</p></div>';
+                return;
+            }
+            const canMod = mayModifyExclusions();
+            let html = '<div class="cx-grid">';
+            persons.forEach(pp => {
+                const thumbs = (pp.samples || []).map(s =>
+                    '<div class="cx-thumb"><img src="' + esc(s.imageUrl) + '" loading="lazy" alt="">'
+                    + (canMod ? '<button type="button" class="cx-del" title="&times;" data-del-sample="' + pp.id + ':' + s.id + '">&times;</button>' : '')
+                    + '</div>').join('');
+                html += '<div class="cx-card">'
+                    + '<div class="cx-card-head"><div style="min-width:0;">'
+                    + '<div class="cx-label">' + esc(pp.label) + '</div>'
+                    + (pp.note ? '<div class="cx-note">' + esc(pp.note) + '</div>' : '')
+                    + '</div></div>'
+                    + '<div class="cx-counts">'
+                    + '<span>' + esc(fmt(T.exToday, pp.excludedToday || 0)) + '</span>'
+                    + '<span>' + esc(fmt(T.exLast7, pp.excludedLast7Days || 0)) + '</span>'
+                    + '<span>' + esc(fmt(T.exPhotosCount, pp.sampleCount || 0)) + '</span>'
+                    + '</div>'
+                    + '<div class="cx-thumbs">' + thumbs + '</div>'
+                    + (canMod ? '<div class="cx-card-actions">'
+                        + '<button type="button" class="btn btn-secondary" data-add-photos="' + pp.id + '"><i class="fas fa-image"></i> ' + esc(T.exAddPhotos) + '</button>'
+                        + '<button type="button" class="btn btn-secondary" data-edit-person="' + pp.id + '"><i class="fas fa-pen"></i> ' + esc(T.exEditPerson) + '</button>'
+                        + '<button type="button" class="btn btn-danger" data-del-person="' + pp.id + '"><i class="fas fa-trash"></i> ' + esc(T.exDeletePerson) + '</button>'
+                        + '</div>' : '')
+                    + '</div>';
+            });
+            html += '</div>';
+            container.innerHTML = html;
+        }
+        function addPhotosTo(personId) {
+            if (!mayModifyExclusions()) return;
+            const input = document.createElement('input');
+            input.type = 'file';
+            input.accept = 'image/*';
+            input.multiple = true;
+            input.style.display = 'none';
+            document.body.appendChild(input);
+            input.addEventListener('change', async () => {
+                const files = Array.from(input.files || []);
+                document.body.removeChild(input);
+                if (!files.length) return;
+                let added = 0, rejected = 0;
+                for (const f of files) {
+                    const form = new FormData();
+                    form.append('file', f);
+                    try {
+                        const resp = await app.ajaxUpload('/api/face-exclusions/persons/' + personId + '/samples', form);
+                        if (resp && resp.success) { added++; }
+                        else { rejected++; if (resp && resp.message) toast(resp.message, 'info'); }
+                    } catch (e) { rejected++; }
+                }
+                toast(fmt(T.exUploadResult, added, rejected), added ? 'success' : 'info');
+                loadExcluded();
+            });
+            input.click();
+        }
+        async function deleteExcludedSample(personId, sampleId) {
+            if (!confirm(T.exDeletePhotoConfirm)) return;
+            try {
+                await getJson('/api/face-exclusions/persons/' + personId + '/samples/' + sampleId, { method: 'DELETE' });
+                loadExcluded();
+            } catch (e) { toast(e.message, 'error'); }
+        }
+        async function deleteExcludedPerson(personId) {
+            if (!confirm(T.exDeletePersonConfirm)) return;
+            try {
+                await getJson('/api/face-exclusions/persons/' + personId, { method: 'DELETE' });
+                toast(T.exDeleted, 'success');
+                loadExcluded();
+            } catch (e) { toast(e.message, 'error'); }
+        }
+        function openPersonModal(personId) {
+            if (!mayModifyExclusions()) return;
+            state.personEditId = personId || null;
+            const p = personId ? (state.excludedPersons || []).find(x => String(x.id) === String(personId)) : null;
+            $('cx-person-title').textContent = personId ? T.exEditTitle : T.exCreateTitle;
+            $('cx-person-label').value = p ? (p.label || '') : '';
+            $('cx-person-note').value = p ? (p.note || '') : '';
+            $('cx-person-modal').classList.add('active');
+            $('cx-person-label').focus();
+        }
+        function closePersonModal() {
+            if (state.personSaving) return;
+            $('cx-person-modal').classList.remove('active');
+            state.personEditId = null;
+        }
+        async function savePerson(e) {
+            e.preventDefault();
+            if (state.personSaving) return;
+            const label = $('cx-person-label').value.trim();
+            if (!label) { toast(T.exLabelRequired, 'error'); return; }
+            const params = new URLSearchParams();
+            params.append('label', label);
+            const note = $('cx-person-note').value.trim();
+            if (note) params.append('note', note);
+            const id = state.personEditId;
+            const btn = $('cx-person-save');
+            state.personSaving = true;
+            btn.disabled = true;
+            try {
+                await getJson('/api/face-exclusions/persons' + (id ? '/' + id : ''), {
+                    method: id ? 'PUT' : 'POST',
+                    headers: { 'Accept': 'application/json', 'Content-Type': 'application/x-www-form-urlencoded' },
+                    body: params.toString()
+                });
+                closePersonModal();
+                loadExcluded();
+            } catch (err) {
+                toast(err.message, 'error');
+            } finally {
+                state.personSaving = false;
+                btn.disabled = false;
             }
         }
 
@@ -979,7 +1678,7 @@
             setDefaultRange();
             state.size = parseInt($('cp-page-size').value, 10) || 24;
 
-            $('cp-btn-refresh').addEventListener('click', () => { loadPhotos(state.page); pollStatus(); });
+            $('cp-btn-refresh').addEventListener('click', () => { loadPhotos(state.page); pollStatus(); loadCounters(); loadInsightfaceState(); });
             $('cp-btn-sync').addEventListener('click', startSync);
             $('cp-btn-apply').addEventListener('click', () => loadPhotos(0));
             $('cp-btn-reset').addEventListener('click', resetFilters);
@@ -1016,11 +1715,13 @@
                 if (enroll) { openEnroll(parseInt(enroll.dataset.enroll, 10)); return; }
                 const attend = e.target.closest('button[data-attend]');
                 if (attend) { openAttendance(parseInt(attend.dataset.attend, 10)); return; }
+                const exclude = e.target.closest('button[data-exclude]');
+                if (exclude) { openExclude(parseInt(exclude.dataset.exclude, 10)); return; }
                 const card = e.target.closest('.cp-card');
                 if (card) openPhoto(parseInt(card.dataset.index, 10));
             });
             container.addEventListener('keydown', e => {
-                if (e.target.closest('button[data-enroll], button[data-attend]')) return; // buttons handle their own keys
+                if (e.target.closest('button[data-enroll], button[data-attend], button[data-exclude]')) return; // buttons handle their own keys
                 const card = e.target.closest('.cp-card');
                 if (card && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); openPhoto(parseInt(card.dataset.index, 10)); }
             });
@@ -1042,7 +1743,9 @@
             $('cp-photo-modal').addEventListener('click', e => { if (e.target.id === 'cp-photo-modal') closePhoto(); });
             document.addEventListener('keydown', e => {
                 if (e.key !== 'Escape') return;
-                if ($('cp-att-modal').classList.contains('active')) closeAttendance();
+                if ($('cx-person-modal').classList.contains('active')) closePersonModal();
+                else if ($('cx-exclude-modal').classList.contains('active')) closeExclude();
+                else if ($('cp-att-modal').classList.contains('active')) closeAttendance();
                 else if ($('cp-enroll-modal').classList.contains('active')) closeEnroll();
                 else closePhoto();
             });
@@ -1060,8 +1763,54 @@
                 if (e.key === 'ArrowDown') { e.preventDefault(); $('cp-att-employee').focus(); }
             });
             $('cp-att-employee').addEventListener('dblclick', () => $('cp-att-form').requestSubmit());
+            // Result view (after a by-hand record): find / record other captures, then close.
+            $('cp-att-find-btn').addEventListener('click', loadFindOthers);
+            $('cp-att-find-all').addEventListener('click', recordAllFromFind);
+            $('cp-att-done').addEventListener('click', closeAttendance);
+            $('cp-att-find-grid').addEventListener('click', e => {
+                const inBtn = e.target.closest('button[data-find-in]');
+                if (inBtn) { recordFromFind(parseInt(inBtn.dataset.findIn, 10), 'IN'); return; }
+                const outBtn = e.target.closest('button[data-find-out]');
+                if (outBtn) { recordFromFind(parseInt(outBtn.dataset.findOut, 10), 'OUT'); }
+            });
+            $('cp-att-find-grid').addEventListener('error', onImgError, true);
 
-            loadPhotos(0);
+            // Tabs
+            $('cp-tab-captures').addEventListener('click', () => switchTab(false));
+            $('cp-tab-excluded').addEventListener('click', () => switchTab(true));
+
+            // Exclude dialog
+            $('cx-exclude-form').addEventListener('submit', saveExclude);
+            $('cx-exclude-close').addEventListener('click', closeExclude);
+            $('cx-exclude-cancel').addEventListener('click', closeExclude);
+            $('cx-exclude-person').addEventListener('change', toggleExcludeNew);
+            $('cx-exclude-modal').addEventListener('click', e => { if (e.target.id === 'cx-exclude-modal') closeExclude(); });
+
+            // Create / edit an excluded person
+            $('cx-person-form').addEventListener('submit', savePerson);
+            $('cx-person-close').addEventListener('click', closePersonModal);
+            $('cx-person-cancel').addEventListener('click', closePersonModal);
+            $('cx-person-modal').addEventListener('click', e => { if (e.target.id === 'cx-person-modal') closePersonModal(); });
+
+            // Excluded-people panel
+            $('cx-btn-refresh').addEventListener('click', loadExcluded);
+            $('cx-btn-add').addEventListener('click', () => openPersonModal(null));
+            const cxContainer = $('cx-container');
+            cxContainer.addEventListener('click', e => {
+                const addP = e.target.closest('button[data-add-photos]');
+                if (addP) { addPhotosTo(addP.dataset.addPhotos); return; }
+                const editP = e.target.closest('button[data-edit-person]');
+                if (editP) { openPersonModal(editP.dataset.editPerson); return; }
+                const delP = e.target.closest('button[data-del-person]');
+                if (delP) { deleteExcludedPerson(delP.dataset.delPerson); return; }
+                const delS = e.target.closest('button[data-del-sample]');
+                if (delS) { const parts = delS.dataset.delSample.split(':'); deleteExcludedSample(parts[0], parts[1]); }
+            });
+            cxContainer.addEventListener('error', onImgError, true);
+
+            // InsightFace state decides exclude buttons + the Excluded tab, so settle it first.
+            loadInsightfaceState().finally(() => loadPhotos(0));
+            loadCounters();
             pollStatus();
         }
 

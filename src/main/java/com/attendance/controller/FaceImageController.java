@@ -39,6 +39,8 @@ public class FaceImageController {
     private static final Pattern ENROLLED_EMPLOYEE = Pattern.compile("^enrolled/employee_(\\d+)\\.[A-Za-z0-9]+$");
     /** Extra reference photos of one employee (faces/samples/employee_{id}/...). */
     private static final Pattern SAMPLE_EMPLOYEE = Pattern.compile("^samples/employee_(\\d+)/[A-Za-z0-9_.-]+$");
+    /** Reference photos of an excluded person (faces/excluded/person_{id}/...). */
+    private static final Pattern EXCLUDED_PERSON = Pattern.compile("^excluded/person_(\\d+)/[A-Za-z0-9_.-]+$");
 
     @Value("${attendance.face-storage-dir:faces}")
     private String faceStorageDir;
@@ -80,6 +82,11 @@ public class FaceImageController {
      * </ul>
      */
     private void authorize(String relative) {
+        // An excluded person's reference photo: only the face-exclusion module may see it.
+        if (EXCLUDED_PERSON.matcher(relative).matches()) {
+            access.require(AppModule.FACE_EXCLUSION, PermissionAction.VIEW);
+            return;
+        }
         Matcher m = ENROLLED_EMPLOYEE.matcher(relative);
         if (!m.matches()) {
             m = SAMPLE_EMPLOYEE.matcher(relative);

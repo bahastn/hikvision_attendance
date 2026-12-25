@@ -154,6 +154,23 @@ public class CameraPhotoService {
         if ((personName == null || personName.isBlank()) && e != null) {
             personName = e.getFullName();
         }
+        boolean manual = Boolean.TRUE.equals(p.getManualAttendance());
+        boolean matched = p.isKnown() || e != null;
+        // Which recognizer to show. A known face with no stored source predates the column: it came
+        // from the camera. A manual record shows MANUAL. Unknown faces have no recognizer.
+        String recognitionSource = null;
+        if (manual) {
+            recognitionSource = p.getRecognitionSource() != null ? p.getRecognitionSource() : "MANUAL";
+        } else if (matched) {
+            recognitionSource = p.getRecognitionSource() != null ? p.getRecognitionSource() : "CAMERA";
+        }
+        // Kurdish name of the InsightFace best guess (unknown faces only): a cheap lookup, and only
+        // when there is a guess at all (most rows have none).
+        String guessNameKurdish = null;
+        if (!matched && p.getInsightfaceGuessCode() != null && !p.getInsightfaceGuessCode().isBlank()) {
+            guessNameKurdish = employeeRepository.findByEmployeeId(p.getInsightfaceGuessCode())
+                    .map(Employee::getFullNameKurdish).orElse(null);
+        }
         return CameraPhotoDTO.builder()
                 .id(p.getId())
                 .cameraId(p.getCameraId())
@@ -165,9 +182,15 @@ public class CameraPhotoService {
                 .personName(personName)
                 .personNameKurdish(e != null ? e.getFullNameKurdish() : null)
                 .employeeCode(p.getEmployeeCode())
-                .manualAttendance(Boolean.TRUE.equals(p.getManualAttendance()))
+                .manualAttendance(manual)
                 .employeeDbId(e != null ? e.getId() : null)
                 .similarity(p.getSimilarity())
+                .recognitionSource(recognitionSource)
+                .insightfaceGuessCode(matched ? null : p.getInsightfaceGuessCode())
+                .insightfaceGuessName(matched ? null : p.getInsightfaceGuessName())
+                .insightfaceGuessNameKurdish(guessNameKurdish)
+                .insightfaceScore(matched ? null : p.getInsightfaceScore())
+                .insightfaceReason(matched ? null : p.getInsightfaceReason())
                 .imageUrl("/api/camera-photos/" + p.getId() + "/image")
                 .faceImageUrl(p.getFacePath() != null ? "/api/camera-photos/" + p.getId() + "/image?kind=face" : null)
                 .build();
@@ -302,6 +325,7 @@ public class CameraPhotoService {
         photo.setEmployeeCode(employee.getEmployeeId());
         photo.setPersonName(employee.getFullName());
         photo.setManualAttendance(true);
+        photo.setRecognitionSource("MANUAL");
         repository.save(photo);
         log.info("Attendance recorded by hand from camera photo {} for {} ({}, {})",
                 photo.getId(), employee.getEmployeeId(), resolved, attendance != null ? attendance.getAction() : "-");
@@ -311,6 +335,58 @@ public class CameraPhotoService {
     private static boolean sameSecond(LocalDateTime a, LocalDateTime b) {
         return a != null && b != null
                 && a.truncatedTo(java.time.temporal.ChronoUnit.SECONDS).equals(b.truncatedTo(java.time.temporal.ChronoUnit.SECONDS));
+    }
+
+    // ------------------------------------------------------------------
+    // Exclusion-library support
+    // ------------------------------------------------------------------
+
+    /** Unknown (unmatched, un-enrolled) photos captured at/after {@code from}, newest first, capped. */
+    @Transactional(readOnly = true)
+    public List<CameraPhoto> unknownSince(LocalDateTime from, int max) {
+        int limit = Math.min(Math.max(max, 1), 5000);
+        return repository.findByKnownFalseAndEmployeeIsNullAndCaptureTimeGreaterThanEqualOrderByCaptureTimeDesc(
+                from, PageRequest.of(0, limit));
+    }
+
+    /** JPEG bytes of a stored photo's captured picture, or empty when the file is missing. */
+    @Transactional(readOnly = true)
+    public Optional<byte[]> readSnapshotBytes(Long photoId) {
+        return imageFile(photoId, "snap").flatMap(path -> {
+            try {
+                return Optional.of(Files.readAllBytes(path));
+            } catch (IOException e) {
+                log.debug("Could not read camera photo {} file: {}", photoId, e.getMessage());
+                return Optional.empty();
+            }
+        });
+    }
+
+    /** Delete one archived photo: database row plus its stored files. Only unknown photos may be deleted here. */
+    @Transactional
+    public boolean deleteUnknownPhoto(Long photoId) {
+        CameraPhoto photo = repository.findById(photoId).orElse(null);
+        if (photo == null) {
+            return false;
+        }
+        if (photo.isKnown() || photo.getEmployee() != null) {
+            // Never delete a photo tied to an employee through the exclusion flow.
+            return false;
+        }
+        deleteFileQuietly(photo.getSnapPath());
+        deleteFileQuietly(photo.getFacePath());
+        repository.delete(photo);
+        return true;
+    }
+
+    private void deleteFileQuietly(String relative) {
+        resolveExisting(relative).ifPresent(path -> {
+            try {
+                Files.deleteIfExists(path);
+            } catch (IOException e) {
+                log.debug("Could not delete camera photo file {}: {}", relative, e.getMessage());
+            }
+        });
     }
 
     // ------------------------------------------------------------------
@@ -399,7 +475,42 @@ public class CameraPhotoService {
                                 LocalDateTime captureTime, byte[] jpeg, Long employeeDbId, String personName,
                                 String code, Double similarity) throws IOException {
         return store(sourceKey, cameraId, cameraName, directionRole, captureTime, jpeg, employeeDbId, personName,
-                code, similarity);
+                code, similarity, Recognition.none());
+    }
+
+    /** As {@link #archiveLocal}, recording which recognizer placed a known face and/or the
+     *  InsightFace best-guess for an unknown face. */
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.REQUIRES_NEW)
+    public boolean archiveLocal(String sourceKey, Long cameraId, String cameraName, String directionRole,
+                                LocalDateTime captureTime, byte[] jpeg, Long employeeDbId, String personName,
+                                String code, Double similarity, Recognition recognition) throws IOException {
+        return store(sourceKey, cameraId, cameraName, directionRole, captureTime, jpeg, employeeDbId, personName,
+                code, similarity, recognition != null ? recognition : Recognition.none());
+    }
+
+    /**
+     * How a camera photo was recognized, for the Camera Photos badges and tuning: {@code source} is
+     * the recognizer of a known face (CAMERA / INSIGHTFACE / MANUAL / REVIEW); the {@code guess*}
+     * fields carry InsightFace's best guess and the reason it did not match for an unknown face.
+     */
+    public record Recognition(String source, Double matchScore, String guessCode, String guessName,
+                              Double guessScore, String guessReason) {
+        public static Recognition none() {
+            return new Recognition(null, null, null, null, null, null);
+        }
+
+        public static Recognition source(String source) {
+            return new Recognition(source, null, null, null, null, null);
+        }
+
+        /** A known match by {@code source} with its recognizer score as a percentage (0..100). */
+        public static Recognition matched(String source, Double scorePercent) {
+            return new Recognition(source, scorePercent, null, null, null, null);
+        }
+
+        public static Recognition guess(String code, String name, Double score, String reason) {
+            return new Recognition(null, null, code, name, score, reason);
+        }
     }
 
     /**
@@ -423,7 +534,7 @@ public class CameraPhotoService {
         }
         return store(pictureKey(camera.getId(), jpeg), camera.getId(), camera.getCameraName(), roleOf(camera),
                 captureTime, jpeg, employee != null ? employee.getId() : null,
-                employee != null ? employee.getFullName() : personName, personCode, similarity);
+                employee != null ? employee.getFullName() : personName, personCode, similarity, Recognition.none());
     }
 
     /** Source key of a picture identified by its content: {@code pic|<cameraId>|<sha-256 prefix>}. */
@@ -442,11 +553,12 @@ public class CameraPhotoService {
 
     private boolean store(String sourceKey, Long cameraId, String cameraName, String directionRole,
                           LocalDateTime captureTime, byte[] jpeg, Long employeeDbId, String personName,
-                          String code, Double similarity) throws IOException {
+                          String code, Double similarity, Recognition recognition) throws IOException {
         if (jpeg == null || jpeg.length == 0 || sourceKey == null || repository.existsBySourceKey(sourceKey)) {
             return false;
         }
         boolean known = employeeDbId != null;
+        Recognition rec = recognition != null ? recognition : Recognition.none();
         String shortHash = CameraPhotoSyncService.sha256Hex(sourceKey).substring(0, 10);
         String path = relativePath(captureTime, cameraId, known, code, shortHash, null);
         long size = writeAtomically(path, jpeg);
@@ -459,7 +571,14 @@ public class CameraPhotoService {
                 .employee(known ? employeeRepository.getReferenceById(employeeDbId) : null)
                 .personName(personName == null || personName.isBlank() ? null : personName.trim())
                 .employeeCode(code == null || code.isBlank() ? null : code.trim())
-                .similarity(similarity)
+                // For a known match, prefer the recognizer's own score (the camera's similarity, or
+                // the InsightFace match score) so the card badge can read "Camera 87%" / "InsightFace 72%".
+                .similarity(known && rec.matchScore() != null ? rec.matchScore() : similarity)
+                .recognitionSource(known ? rec.source() : null)
+                .insightfaceGuessCode(known ? null : rec.guessCode())
+                .insightfaceGuessName(known ? null : rec.guessName())
+                .insightfaceScore(known ? null : rec.guessScore())
+                .insightfaceReason(known ? null : rec.guessReason())
                 .snapPath(path)
                 .sourceKey(sourceKey)
                 .fileSize(size)

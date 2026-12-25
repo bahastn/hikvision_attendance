@@ -52,6 +52,8 @@ public class FaceEventProcessor {
     private final InsightFaceService insightFaceService;
     private final FaceLearningService faceLearningService;
     private final RecognitionSettingsService recognitionSettings;
+    private final FaceExclusionService faceExclusionService;
+    private final RecognitionCounters recognitionCounters;
 
     @Value("${attendance.face-storage-dir:faces}")
     private String faceStorageDir;
@@ -86,6 +88,8 @@ public class FaceEventProcessor {
     public static final String ACTION_NOT_RECOGNIZED = "NOT_RECOGNIZED";
     /** A reviewer rejected the capture this event was held for. */
     public static final String ACTION_REJECTED = "REJECTED";
+    /** The face matched the exclusion library (a guard working under the cameras): dropped, no record. */
+    public static final String ACTION_EXCLUDED = "EXCLUDED";
 
     /**
      * What one camera event did: the attendance {@code action} (one of the {@code ACTION_*}
@@ -159,12 +163,15 @@ public class FaceEventProcessor {
             try {
                 if (insightFaceService.isEnabled() && pictureBytes != null && pictureBytes.length > 0
                         && holdForReview(camera, event, employee, pictureBytes)) {
+                    recognitionCounters.incrementSentToReview();
                     return Outcome.of(ACTION_PENDING_REVIEW, employee);
                 }
                 // Attendance first, so the capture can say whether it was a check-in or a check-out.
                 Outcome outcome = recordAttendance(camera, event, employee, pictureBytes, event.getSimilarity(), "CAMERA");
+                recognitionCounters.incrementCameraMatched();
                 lastOutcomeByPerson.put(cooldownKey, new Remembered(now, outcome));
-                recordCaptureQuietly(camera, event, pictureBytes, employee, outcome.action());
+                recordCaptureQuietly(camera, event, pictureBytes, employee, outcome.action(),
+                        CameraPhotoService.Recognition.matched("CAMERA", event.getSimilarity()));
                 return outcome;
             } catch (RuntimeException e) {
                 // Nothing was recorded: free the cooldown slot so the retry of this event is not
@@ -189,9 +196,9 @@ public class FaceEventProcessor {
      * fail the event: its retry would then look like a repeat sighting of the check-in it just made.
      */
     private void recordCaptureQuietly(CameraConfig camera, FaceEvent event, byte[] pictureBytes,
-                                      Employee employee, String action) {
+                                      Employee employee, String action, CameraPhotoService.Recognition recognition) {
         try {
-            faceCaptureService.recordCapture(camera, event, pictureBytes, employee, action);
+            faceCaptureService.recordCapture(camera, event, pictureBytes, employee, action, recognition);
         } catch (RuntimeException e) {
             log.warn("Could not store the capture of {} on {}: {}", employee.getEmployeeId(),
                     camera.getIpAddress(), e.getMessage());
@@ -227,15 +234,17 @@ public class FaceEventProcessor {
 
     /** The camera did not name anyone: ask InsightFace, else keep the capture as an unknown face. */
     private Outcome processUnrecognized(CameraConfig camera, FaceEvent event, byte[] pictureBytes, Instant now) {
+        InsightFaceService.RecognitionResult result = null;
         if (insightFaceService.isEnabled() && pictureBytes != null && pictureBytes.length > 0) {
-            InsightFaceService.RecognitionResult result =
-                    insightFaceService.recognize(pictureBytes, () -> downloadBackgroundPicture(camera, event));
+            result = insightFaceService.recognize(pictureBytes, () -> downloadBackgroundPicture(camera, event));
             if (result.band() == FaceMatcher.Band.HIGH && result.candidate() != null) {
                 // High confidence -> validate and record attendance just like a camera match.
                 Employee employee = result.candidate();
                 Outcome outcome = recordAttendance(camera, event, employee, pictureBytes, result.score() * 100.0, "INSIGHTFACE");
+                recognitionCounters.incrementInsightFaceMatched();
                 lastOutcomeByPerson.put(camera.getId() + ":" + employee.getEmployeeId(), new Remembered(now, outcome));
-                recordCaptureQuietly(camera, event, pictureBytes, employee, outcome.action());
+                recordCaptureQuietly(camera, event, pictureBytes, employee, outcome.action(),
+                        CameraPhotoService.Recognition.matched("INSIGHTFACE", result.score() * 100.0));
                 // Stamp the cooldown under the identified employee too, so a camera event for the
                 // same person moments later on another ingestion path respects the window.
                 lastAcceptedByPerson.put(camera.getId() + ":" + employee.getEmployeeId(), now);
@@ -245,6 +254,19 @@ public class FaceEventProcessor {
                 faceLearningService.considerAutoLearn(employee, result);
                 return outcome;
             }
+            // Neither the camera nor InsightFace placed this face at the high threshold: before
+            // creating any capture or review item, check the exclusion library — a guard working
+            // under the cameras is dropped here. Reuses the embedding recognize() already computed
+            // (no second sidecar call); only possible when a usable face was found.
+            if (result.probe() != null) {
+                Optional<Long> excluded = faceExclusionService.matchExcluded(result.probe());
+                if (excluded.isPresent()) {
+                    faceExclusionService.recordHit(excluded.get());
+                    log.debug("Face on {} dropped by the exclusion library (person #{})",
+                            camera.getIpAddress(), excluded.get());
+                    return Outcome.of(ACTION_EXCLUDED);
+                }
+            }
             if (result.band() == FaceMatcher.Band.UNCERTAIN && result.candidate() != null) {
                 // Uncertain -> queue for a human to confirm/reject (no attendance yet).
                 Employee alternative = "AMBIGUOUS".equals(result.reason()) && result.runnerUpDbId() != null
@@ -252,15 +274,35 @@ public class FaceEventProcessor {
                 faceCaptureService.recordUncertainMatch(camera, event, pictureBytes, result.candidate(), result.score(),
                         insightFaceService.describeUncertain(result), "INSIGHTFACE",
                         alternative, alternative != null ? result.runnerUpScore() : null);
+                recognitionCounters.incrementSentToReview();
                 return Outcome.of(ACTION_PENDING_REVIEW, result.candidate());
             }
         }
 
-        // No match (or fallback disabled/unavailable): keep today's behavior — save the unknown capture.
-        faceCaptureService.recordCapture(camera, event, pictureBytes, null);
+        // No match (or fallback disabled/unavailable): keep today's behavior — save the unknown
+        // capture, attaching InsightFace's best guess and the reason it did not match (for tuning).
+        faceCaptureService.recordCapture(camera, event, pictureBytes, null, null, guessOf(result));
         log.info("Face event from {} did not match any employee (id={}, name={})",
                 camera.getIpAddress(), event.getEmployeeNo(), event.getPersonName());
         return Outcome.of(ACTION_NOT_RECOGNIZED);
+    }
+
+    /**
+     * Turn an unmatched recognition result into the best-guess metadata stored on the unknown
+     * capture: the top-scoring employee (below the match threshold), its score, and the machine
+     * reason (BELOW_LOW, NO_FACE, LOW_QUALITY:..., EMPTY_GALLERY). None when InsightFace was off or
+     * did not run.
+     */
+    private CameraPhotoService.Recognition guessOf(InsightFaceService.RecognitionResult result) {
+        if (result == null) {
+            return CameraPhotoService.Recognition.none();
+        }
+        Employee candidate = result.candidate();
+        return CameraPhotoService.Recognition.guess(
+                candidate != null ? candidate.getEmployeeId() : null,
+                candidate != null ? candidate.getFullName() : null,
+                candidate != null ? result.score() * 100.0 : null,
+                result.reason());
     }
 
     /**

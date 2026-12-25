@@ -31,6 +31,17 @@ public class CameraPhotoDTO {
     /** Database id of the linked employee (null when unknown / not resolved). */
     private Long employeeDbId;
     private Double similarity;
+    /**
+     * Which recognizer placed a known face: CAMERA, INSIGHTFACE, MANUAL or REVIEW. A known face with
+     * no stored source is reported as CAMERA. Null for unknown faces.
+     */
+    private String recognitionSource;
+    /** For an unknown face: InsightFace's best-guess employee code, name, score and reason. */
+    private String insightfaceGuessCode;
+    private String insightfaceGuessName;
+    private String insightfaceGuessNameKurdish;
+    private Double insightfaceScore;
+    private String insightfaceReason;
     private String imageUrl;
     /** Enrolled library picture (known faces only); null when not archived. */
     private String faceImageUrl;

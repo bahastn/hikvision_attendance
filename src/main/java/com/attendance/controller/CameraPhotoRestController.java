@@ -48,6 +48,9 @@ public class CameraPhotoRestController {
     private final CameraPhotoService photoService;
     private final CameraPhotoSyncService syncService;
     private final AccessControlService access;
+    private final com.attendance.service.RecognitionCounters recognitionCounters;
+    private final com.attendance.service.FaceExclusionService exclusionService;
+    private final com.attendance.service.CapturePhotoMatchService captureMatchService;
 
     /** Paginated, filtered list (newest first). Every filter is optional. */
     @GetMapping
@@ -150,17 +153,43 @@ public class CameraPhotoRestController {
      */
     @PostMapping("/{id}/attendance")
     @RequiresPermission(module = ATTENDANCE, action = MODIFY)
-    public ResponseEntity<ApiResponse<AttendanceDTO>> recordAttendance(
+    public ResponseEntity<ApiResponse<Map<String, Object>>> recordAttendance(
             @PathVariable Long id,
             @RequestParam Long employeeId,
             @RequestParam(required = false) String direction) {
         access.requireEmployee(ATTENDANCE, MODIFY, employeeId);
+        AttendanceDTO attendance;
         try {
-            return ResponseEntity.ok(ApiResponse.success(photoService.recordAttendance(id, employeeId, direction)));
+            attendance = photoService.recordAttendance(id, employeeId, direction);
         } catch (RuntimeException e) {
             log.warn("Recording attendance from camera photo {} failed: {}", id, e.getMessage());
             return ResponseEntity.ok(ApiResponse.error(e.getMessage()));
         }
+        // Attendance is committed. Now (separately, so a rejection cannot undo it) add the capture to
+        // the employee's face photos, and report the result so the toast can show it.
+        var photoSample = captureMatchService.addPhotoAsSample(id, employeeId, currentUser());
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("attendance", attendance);
+        body.put("photoSample", photoSample);
+        return ResponseEntity.ok(ApiResponse.success(body));
+    }
+
+    /**
+     * Unknown captures from the last {@code hours} hours (default 24) that now match this employee at
+     * or above the high threshold, offered as "other captures of this person" to record.
+     */
+    @GetMapping("/match-employee")
+    @RequiresPermission(module = ATTENDANCE, action = MODIFY)
+    public ResponseEntity<ApiResponse<java.util.List<com.attendance.dto.CaptureMatchDTO>>> matchEmployee(
+            @RequestParam Long employeeId,
+            @RequestParam(required = false, defaultValue = "24") int hours) {
+        access.requireEmployee(ATTENDANCE, MODIFY, employeeId);
+        return ResponseEntity.ok(ApiResponse.success(captureMatchService.findMatchingUnknownCaptures(employeeId, hours)));
+    }
+
+    private static String currentUser() {
+        var auth = org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
+        return auth != null ? auth.getName() : null;
     }
 
     private static List<Long> parseCameraIds(String cameraIds) {
@@ -184,5 +213,17 @@ public class CameraPhotoRestController {
     @RequiresPermission(module = FACE_RECOGNITION, action = VIEW)
     public ResponseEntity<ApiResponse<Map<String, Object>>> stats() {
         return ResponseEntity.ok(ApiResponse.success(photoService.stats()));
+    }
+
+    /**
+     * Today's recognition tally for the page header: faces matched by the camera, matched by the
+     * InsightFace fallback, sent to review (live, since app start) and excluded (authoritative).
+     */
+    @GetMapping("/recognition-counters")
+    @RequiresPermission(module = FACE_RECOGNITION, action = VIEW)
+    public ResponseEntity<ApiResponse<Map<String, Object>>> recognitionCounters() {
+        Map<String, Object> body = recognitionCounters.snapshotToday();
+        body.put("excluded", exclusionService.excludedToday());
+        return ResponseEntity.ok(ApiResponse.success(body));
     }
 }

@@ -77,7 +77,7 @@ public class InsightFaceSettings {
     private double sampleMinBlur;
 
     /** Maximum number of samples (all sources) per employee. */
-    @Value("${insightface.sample.max-per-employee:20}")
+    @Value("${insightface.sample.max-per-employee:10}")
     private int maxSamplesPerEmployee;
 
     /** A new photo at least this similar to an existing one is rejected as a near-duplicate. */
@@ -148,6 +148,24 @@ public class InsightFaceSettings {
     /** What to do when InsightFace cannot confirm the camera's match: REVIEW or ACCEPT. */
     @Value("${insightface.verify.on-weak:REVIEW}")
     private String verifyOnWeak;
+
+    // ---- Exclusion library (guards and others working in front of the cameras) ------------------
+
+    /**
+     * A captured face at least this similar (cosine) to any excluded person's sample is dropped:
+     * no face-library capture, no review item, no attendance. Only applied when the camera did not
+     * recognise the face and InsightFace found no employee at or above the high threshold.
+     */
+    @Value("${insightface.exclusion.threshold:0.55}")
+    private double exclusionThreshold;
+
+    /** Maximum reference photos per excluded person. */
+    @Value("${insightface.exclusion.max-per-person:20}")
+    private int exclusionMaxPerPerson;
+
+    /** Default look-back (days) for "also remove similar captures from the library now". */
+    @Value("${insightface.exclusion.remove-similar-days:7}")
+    private int exclusionRemoveSimilarDays;
 
     // ---- Calibration (phase 4) ------------------------------------------------------------------
 
