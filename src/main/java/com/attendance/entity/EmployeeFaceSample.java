@@ -39,11 +39,17 @@ public class EmployeeFaceSample {
         /** A camera capture a reviewer confirmed as this employee. */
         REVIEW_CONFIRMED,
         /** A camera capture added automatically after a very confident match. */
-        AUTO_LEARNED;
+        AUTO_LEARNED,
+        /** A camera capture added when an administrator recorded attendance from it by hand. */
+        MANUAL_CONFIRMED;
 
-        /** Samples created by the system from camera captures (rotated when the cap is reached). */
+        /**
+         * Samples created from camera captures rather than uploaded or enrolled. These rotate when
+         * the per-employee cap is reached (the oldest is replaced); the enrollment and uploaded
+         * photos are never replaced automatically.
+         */
         public boolean isLearned() {
-            return this == REVIEW_CONFIRMED || this == AUTO_LEARNED;
+            return this == REVIEW_CONFIRMED || this == AUTO_LEARNED || this == MANUAL_CONFIRMED;
         }
     }
 

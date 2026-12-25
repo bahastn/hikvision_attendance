@@ -77,7 +77,7 @@ public class InsightFaceSettings {
     private double sampleMinBlur;
 
     /** Maximum number of samples (all sources) per employee. */
-    @Value("${insightface.sample.max-per-employee:20}")
+    @Value("${insightface.sample.max-per-employee:10}")
     private int maxSamplesPerEmployee;
 
     /** A new photo at least this similar to an existing one is rejected as a near-duplicate. */

@@ -263,6 +263,22 @@ public class InsightFaceService {
         return settings.getLowThreshold();
     }
 
+    public double highThreshold() {
+        return settings.getHighThreshold();
+    }
+
+    /**
+     * Embed a picture and apply the probe quality gate, returning the normalized embedding, or null
+     * when the feature is off, the sidecar is unavailable, or no usable face is found. For callers
+     * that want to score a capture against a specific employee with {@link #scoreFor}.
+     */
+    public float[] probeVector(byte[] jpeg) {
+        if (!isEnabled()) {
+            return null;
+        }
+        return probe(jpeg).vector();
+    }
+
     public boolean verifyWeakGoesToReview() {
         return settings.verifyWeakGoesToReview();
     }

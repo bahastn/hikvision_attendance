@@ -197,6 +197,71 @@ public class FaceSampleService {
         refreshAfterCommit(employeeDbId);
     }
 
+    /** Number of samples (all sources) an employee currently has. */
+    @Transactional(readOnly = true)
+    public long countSamples(Long employeeDbId) {
+        return sampleRepository.countByEmployeeId(employeeDbId);
+    }
+
+    /** The configured per-employee photo limit (shown as "x / N" in the UI). */
+    public int maxPerEmployee() {
+        return settings.getMaxSamplesPerEmployee();
+    }
+
+    /**
+     * Add a camera capture as a reference sample of {@code employeeDbId}, embedding and
+     * quality-checking it here (captures are smaller than uploads, so the lenient learning policy is
+     * used) and rejecting a near-duplicate of an existing photo. The sample rotates with the other
+     * learned photos: the oldest learned/manual photo is replaced when the employee is at the limit,
+     * and the enrollment and uploaded photos are never touched.
+     *
+     * <p>Used for {@link EmployeeFaceSample.Source#MANUAL_CONFIRMED} when an administrator records
+     * attendance from a capture by hand. Never throws for a rejection; returns an {@link AddOutcome}.
+     */
+    @Transactional
+    public AddOutcome addCaptureAsSample(Long employeeDbId, byte[] rawPhoto, EmployeeFaceSample.Source source,
+                                         Long captureId, String username) {
+        if (!source.isLearned()) {
+            throw new IllegalArgumentException("Not a learned source: " + source);
+        }
+        if (!isEnabled()) {
+            return AddOutcome.reject("DISABLED", "InsightFace is disabled");
+        }
+        if (employeeRepository.findById(employeeDbId).isEmpty()) {
+            return AddOutcome.reject("NOT_FOUND", "Employee not found");
+        }
+        byte[] jpeg;
+        try {
+            jpeg = JpegUtil.toJpeg(rawPhoto, settings.getMaxImageSide());
+        } catch (IllegalArgumentException e) {
+            return AddOutcome.reject("INVALID_IMAGE", e.getMessage());
+        }
+        List<DetectedFace> faces = client.embed(jpeg);
+        if (faces.isEmpty() && !client.isAvailable()) {
+            return AddOutcome.reject("SERVICE_UNAVAILABLE", "The InsightFace service is not reachable");
+        }
+        DetectedFace face = FaceQuality.primaryFace(faces, settings.getLearnMinDetScore());
+        FaceQuality.Assessment assessment = FaceQuality.assess(face, settings.learnPolicy());
+        if (!assessment.ok()) {
+            return AddOutcome.reject(assessment.issue().name(), assessment.detail());
+        }
+        float[] vector = EmbeddingCodec.normalize(face.embedding());
+
+        double duplicate = FaceMatcher.maxSimilarity(vector,
+                toSamples(sampleRepository.findByEmployeeIdOrderByCreatedAtAsc(employeeDbId)));
+        if (duplicate >= settings.getDuplicateSimilarity()) {
+            return AddOutcome.reject("DUPLICATE", "This employee already has an almost identical photo");
+        }
+
+        FaceSampleDTO dto = addLearnedSample(employeeDbId, jpeg, face, vector, assessment.score(), source,
+                captureId, null, username);
+        if (dto == null) {
+            return AddOutcome.reject("NO_ROOM",
+                    "The employee is at the photo limit and has no automatic photo to replace — delete one first");
+        }
+        return AddOutcome.ok(dto, "Photo added");
+    }
+
     // ---- Learned samples (phase 3) --------------------------------------------------------------
 
     /**
@@ -220,7 +285,8 @@ public class FaceSampleService {
             return null; // this capture was learned already
         }
         List<EmployeeFaceSample> learned = sampleRepository.findByEmployeeIdAndSourceInOrderByCreatedAtAsc(
-                employeeDbId, List.of(EmployeeFaceSample.Source.REVIEW_CONFIRMED, EmployeeFaceSample.Source.AUTO_LEARNED));
+                employeeDbId, List.of(EmployeeFaceSample.Source.REVIEW_CONFIRMED, EmployeeFaceSample.Source.AUTO_LEARNED,
+                        EmployeeFaceSample.Source.MANUAL_CONFIRMED));
         long total = sampleRepository.countByEmployeeId(employeeDbId);
         // How many of the oldest learned samples must go to make room for one more.
         int removeCount = 0;
