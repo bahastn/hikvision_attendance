@@ -256,6 +256,12 @@ public class FaceExclusionService {
                 .map(FaceMatcher.Candidate::employeeDbId); // here the id is the excluded person id
     }
 
+    /** Total captured faces dropped as any excluded person today (authoritative, from the hit table). */
+    @Transactional(readOnly = true)
+    public long excludedToday() {
+        return hitRepository.sumForDay(LocalDate.now());
+    }
+
     /** Record that one captured face was dropped as this excluded person (per-day counter). Best effort. */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void recordHit(Long personId) {

@@ -48,6 +48,8 @@ public class CameraPhotoRestController {
     private final CameraPhotoService photoService;
     private final CameraPhotoSyncService syncService;
     private final AccessControlService access;
+    private final com.attendance.service.RecognitionCounters recognitionCounters;
+    private final com.attendance.service.FaceExclusionService exclusionService;
 
     /** Paginated, filtered list (newest first). Every filter is optional. */
     @GetMapping
@@ -184,5 +186,17 @@ public class CameraPhotoRestController {
     @RequiresPermission(module = FACE_RECOGNITION, action = VIEW)
     public ResponseEntity<ApiResponse<Map<String, Object>>> stats() {
         return ResponseEntity.ok(ApiResponse.success(photoService.stats()));
+    }
+
+    /**
+     * Today's recognition tally for the page header: faces matched by the camera, matched by the
+     * InsightFace fallback, sent to review (live, since app start) and excluded (authoritative).
+     */
+    @GetMapping("/recognition-counters")
+    @RequiresPermission(module = FACE_RECOGNITION, action = VIEW)
+    public ResponseEntity<ApiResponse<Map<String, Object>>> recognitionCounters() {
+        Map<String, Object> body = recognitionCounters.snapshotToday();
+        body.put("excluded", exclusionService.excludedToday());
+        return ResponseEntity.ok(ApiResponse.success(body));
     }
 }
