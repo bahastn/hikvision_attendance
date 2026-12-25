@@ -87,6 +87,17 @@ public class FaceCaptureService {
     @Transactional
     public void recordCapture(CameraConfig camera, FaceEvent event, byte[] picture, Employee employee,
                               String attendanceAction) {
+        recordCapture(camera, event, picture, employee, attendanceAction, CameraPhotoService.Recognition.none());
+    }
+
+    /**
+     * As above, also carrying how the face was recognized ({@code recognition}): which recognizer
+     * placed a known face, or the InsightFace best-guess and reason for an unknown face. These are
+     * stored on the Camera Photos archive for the recognizer badges and for tuning.
+     */
+    @Transactional
+    public void recordCapture(CameraConfig camera, FaceEvent event, byte[] picture, Employee employee,
+                              String attendanceAction, CameraPhotoService.Recognition recognition) {
         if (picture == null || picture.length == 0) {
             return;
         }
@@ -101,13 +112,15 @@ public class FaceCaptureService {
                     .matchedEmployeeName(employee != null ? employee.getFullName() : null)
                     .personName(event.getPersonName())
                     .similarity(event.getSimilarity())
-                    .recognitionSource("CAMERA")
+                    .recognitionSource(employee != null && recognition != null && recognition.source() != null
+                            ? recognition.source() : "CAMERA")
                     .attendanceAction(employee != null ? attendanceAction : null)
                     .reviewStatus(FaceCapture.ReviewStatus.NONE)
                     .capturedAt(capturedAt)
                     .expiresAt(capturedAt.plusHours(retentionHours))
                     .build());
-            archive(camera, event, imageUrl, capturedAt, picture, employee);
+            archive(camera, event, imageUrl, capturedAt, picture, employee,
+                    recognition != null ? recognition : CameraPhotoService.Recognition.none());
         } catch (IOException e) {
             log.warn("Failed to store captured face: {}", e.getMessage());
         }
@@ -165,8 +178,8 @@ public class FaceCaptureService {
                     .capturedAt(capturedAt)
                     .expiresAt(capturedAt.plusHours(retentionHours))
                     .build());
-            // Not decided yet: archived as an unknown face.
-            archive(camera, event, imageUrl, capturedAt, picture, null);
+            // Not decided yet: archived as an unknown face (the candidate is shown in the review queue).
+            archive(camera, event, imageUrl, capturedAt, picture, null, CameraPhotoService.Recognition.none());
             log.info("Uncertain InsightFace match queued for review: candidate {} ({}), score {}",
                     candidate.getEmployeeId(), candidate.getFullName(), String.format("%.3f", score));
         } catch (IOException e) {
@@ -179,7 +192,7 @@ public class FaceCaptureService {
      * its own copy). Best effort: a failure here never affects the capture or the attendance.
      */
     private void archive(CameraConfig camera, FaceEvent event, String imageUrl, LocalDateTime capturedAt,
-                         byte[] picture, Employee employee) {
+                         byte[] picture, Employee employee, CameraPhotoService.Recognition recognition) {
         try {
             String fileName = imageUrl.substring(imageUrl.lastIndexOf('/') + 1);
             cameraPhotoService.archiveLocal(CameraPhotoService.captureFileKey(fileName), camera.getId(),
@@ -187,7 +200,7 @@ public class FaceCaptureService {
                     employee != null ? employee.getId() : null,
                     employee != null ? employee.getFullName() : event.getPersonName(),
                     employee != null ? employee.getEmployeeId() : event.getEmployeeNo(),
-                    event.getSimilarity());
+                    event.getSimilarity(), recognition);
         } catch (Exception e) {
             log.debug("Capture not added to the camera photo archive: {}", e.getMessage());
         }

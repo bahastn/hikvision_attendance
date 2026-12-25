@@ -767,6 +767,7 @@ public class AttendanceService {
                 .direction(record.getDirection())
                 .workState(workStateOf(record))
                 .eventTime(eventTimeOf(record))
+                .recognitionSource(record.getRecognitionSource())
                 .notes(record.getNotes())
                 .build();
     }

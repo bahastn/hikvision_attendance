@@ -237,7 +237,12 @@ public class InsightFaceService {
         double runnerUpScore = decision.runnerUp() != null ? decision.runnerUp().score() : 0.0;
         Long runnerUpId = decision.runnerUp() != null ? decision.runnerUp().employeeDbId() : null;
         if (decision.band() == FaceMatcher.Band.NO_MATCH) {
-            return new RecognitionResult(FaceMatcher.Band.NO_MATCH, null, decision.best().score(), runnerUpScore,
+            // Keep the best-scoring (active) employee as a non-binding "best guess": it is below the
+            // low threshold so no attendance or review follows, but it is shown on the unknown capture
+            // as a tuning aid (e.g. "InsightFace: Name 0.32 (below 0.40)").
+            Employee bestGuess = employeeRepository.findById(decision.best().employeeDbId())
+                    .filter(e -> Boolean.TRUE.equals(e.getIsActive())).orElse(null);
+            return new RecognitionResult(FaceMatcher.Band.NO_MATCH, bestGuess, decision.best().score(), runnerUpScore,
                     runnerUpId, decision.reason().name(), face, probe, null);
         }
         Optional<Employee> employee = employeeRepository.findById(decision.best().employeeDbId())

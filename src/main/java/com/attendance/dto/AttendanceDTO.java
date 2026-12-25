@@ -38,5 +38,10 @@ public class AttendanceDTO {
      * merely listed.
      */
     private String action;
+    /**
+     * Which recognizer produced this record: CAMERA, INSIGHTFACE, MANUAL or REVIEW. Null (treated as
+     * CAMERA) on historical rows. Used for the recognizer badge in the attendance list.
+     */
+    private String recognitionSource;
     private String notes;
 }
