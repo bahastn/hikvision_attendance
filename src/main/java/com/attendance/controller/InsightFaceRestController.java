@@ -5,6 +5,7 @@ import com.attendance.security.RequiresPermission;
 import com.attendance.service.insightface.InsightFaceBackfillService;
 import com.attendance.service.insightface.InsightFaceClient;
 import com.attendance.service.insightface.InsightFaceCalibrationService;
+import com.attendance.service.insightface.InsightFaceDiagnosticService;
 import com.attendance.service.insightface.InsightFaceGallery;
 import com.attendance.service.insightface.InsightFaceSettings;
 import com.attendance.service.insightface.ThresholdCalibrator;
@@ -35,6 +36,7 @@ public class InsightFaceRestController {
     private final InsightFaceBackfillService backfillService;
     private final InsightFaceSettings settings;
     private final InsightFaceCalibrationService calibrationService;
+    private final InsightFaceDiagnosticService diagnosticService;
 
     /** Whether the feature is enabled, whether the sidecar is reachable, and the gallery size. */
     @GetMapping("/status")
@@ -70,6 +72,20 @@ public class InsightFaceRestController {
             return ResponseEntity.ok(ApiResponse.error("InsightFace is disabled (set insightface.enabled=true)"));
         }
         return ResponseEntity.ok(ApiResponse.success(calibrationService.report()));
+    }
+
+    /**
+     * "Why is this employee not recognized?" report for one employee (by business employee id):
+     * InsightFace status, the employee's gallery membership and sample quality, recent unknown
+     * captures replayed through recognition with their best score/reason, and recommendations.
+     */
+    @GetMapping("/diagnose/{employeeId}")
+    @RequiresPermission(module = FACE_RECOGNITION, action = VIEW)
+    public ResponseEntity<ApiResponse<Map<String, Object>>> diagnose(
+            @PathVariable String employeeId,
+            @RequestParam(required = false, defaultValue = "24") int hours,
+            @RequestParam(required = false, defaultValue = "50") int maxCaptures) {
+        return ResponseEntity.ok(ApiResponse.success(diagnosticService.diagnose(employeeId, hours, maxCaptures)));
     }
 
     /**
