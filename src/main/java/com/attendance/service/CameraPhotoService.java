@@ -493,17 +493,23 @@ public class CameraPhotoService {
      * the recognizer of a known face (CAMERA / INSIGHTFACE / MANUAL / REVIEW); the {@code guess*}
      * fields carry InsightFace's best guess and the reason it did not match for an unknown face.
      */
-    public record Recognition(String source, String guessCode, String guessName, Double guessScore, String guessReason) {
+    public record Recognition(String source, Double matchScore, String guessCode, String guessName,
+                              Double guessScore, String guessReason) {
         public static Recognition none() {
-            return new Recognition(null, null, null, null, null);
+            return new Recognition(null, null, null, null, null, null);
         }
 
         public static Recognition source(String source) {
-            return new Recognition(source, null, null, null, null);
+            return new Recognition(source, null, null, null, null, null);
+        }
+
+        /** A known match by {@code source} with its recognizer score as a percentage (0..100). */
+        public static Recognition matched(String source, Double scorePercent) {
+            return new Recognition(source, scorePercent, null, null, null, null);
         }
 
         public static Recognition guess(String code, String name, Double score, String reason) {
-            return new Recognition(null, code, name, score, reason);
+            return new Recognition(null, null, code, name, score, reason);
         }
     }
 
@@ -565,7 +571,9 @@ public class CameraPhotoService {
                 .employee(known ? employeeRepository.getReferenceById(employeeDbId) : null)
                 .personName(personName == null || personName.isBlank() ? null : personName.trim())
                 .employeeCode(code == null || code.isBlank() ? null : code.trim())
-                .similarity(similarity)
+                // For a known match, prefer the recognizer's own score (the camera's similarity, or
+                // the InsightFace match score) so the card badge can read "Camera 87%" / "InsightFace 72%".
+                .similarity(known && rec.matchScore() != null ? rec.matchScore() : similarity)
                 .recognitionSource(known ? rec.source() : null)
                 .insightfaceGuessCode(known ? null : rec.guessCode())
                 .insightfaceGuessName(known ? null : rec.guessName())

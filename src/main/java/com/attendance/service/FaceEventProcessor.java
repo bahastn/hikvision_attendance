@@ -171,7 +171,7 @@ public class FaceEventProcessor {
                 recognitionCounters.incrementCameraMatched();
                 lastOutcomeByPerson.put(cooldownKey, new Remembered(now, outcome));
                 recordCaptureQuietly(camera, event, pictureBytes, employee, outcome.action(),
-                        CameraPhotoService.Recognition.source("CAMERA"));
+                        CameraPhotoService.Recognition.matched("CAMERA", event.getSimilarity()));
                 return outcome;
             } catch (RuntimeException e) {
                 // Nothing was recorded: free the cooldown slot so the retry of this event is not
@@ -244,7 +244,7 @@ public class FaceEventProcessor {
                 recognitionCounters.incrementInsightFaceMatched();
                 lastOutcomeByPerson.put(camera.getId() + ":" + employee.getEmployeeId(), new Remembered(now, outcome));
                 recordCaptureQuietly(camera, event, pictureBytes, employee, outcome.action(),
-                        CameraPhotoService.Recognition.source("INSIGHTFACE"));
+                        CameraPhotoService.Recognition.matched("INSIGHTFACE", result.score() * 100.0));
                 // Stamp the cooldown under the identified employee too, so a camera event for the
                 // same person moments later on another ingestion path respects the window.
                 lastAcceptedByPerson.put(camera.getId() + ":" + employee.getEmployeeId(), now);
@@ -301,7 +301,7 @@ public class FaceEventProcessor {
         return CameraPhotoService.Recognition.guess(
                 candidate != null ? candidate.getEmployeeId() : null,
                 candidate != null ? candidate.getFullName() : null,
-                candidate != null ? result.score() : null,
+                candidate != null ? result.score() * 100.0 : null,
                 result.reason());
     }
 
