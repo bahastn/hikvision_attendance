@@ -314,6 +314,58 @@ public class CameraPhotoService {
     }
 
     // ------------------------------------------------------------------
+    // Exclusion-library support
+    // ------------------------------------------------------------------
+
+    /** Unknown (unmatched, un-enrolled) photos captured at/after {@code from}, newest first, capped. */
+    @Transactional(readOnly = true)
+    public List<CameraPhoto> unknownSince(LocalDateTime from, int max) {
+        int limit = Math.min(Math.max(max, 1), 5000);
+        return repository.findByKnownFalseAndEmployeeIsNullAndCaptureTimeGreaterThanEqualOrderByCaptureTimeDesc(
+                from, PageRequest.of(0, limit));
+    }
+
+    /** JPEG bytes of a stored photo's captured picture, or empty when the file is missing. */
+    @Transactional(readOnly = true)
+    public Optional<byte[]> readSnapshotBytes(Long photoId) {
+        return imageFile(photoId, "snap").flatMap(path -> {
+            try {
+                return Optional.of(Files.readAllBytes(path));
+            } catch (IOException e) {
+                log.debug("Could not read camera photo {} file: {}", photoId, e.getMessage());
+                return Optional.empty();
+            }
+        });
+    }
+
+    /** Delete one archived photo: database row plus its stored files. Only unknown photos may be deleted here. */
+    @Transactional
+    public boolean deleteUnknownPhoto(Long photoId) {
+        CameraPhoto photo = repository.findById(photoId).orElse(null);
+        if (photo == null) {
+            return false;
+        }
+        if (photo.isKnown() || photo.getEmployee() != null) {
+            // Never delete a photo tied to an employee through the exclusion flow.
+            return false;
+        }
+        deleteFileQuietly(photo.getSnapPath());
+        deleteFileQuietly(photo.getFacePath());
+        repository.delete(photo);
+        return true;
+    }
+
+    private void deleteFileQuietly(String relative) {
+        resolveExisting(relative).ifPresent(path -> {
+            try {
+                Files.deleteIfExists(path);
+            } catch (IOException e) {
+                log.debug("Could not delete camera photo file {}: {}", relative, e.getMessage());
+            }
+        });
+    }
+
+    // ------------------------------------------------------------------
     // Files
     // ------------------------------------------------------------------
 

@@ -149,6 +149,24 @@ public class InsightFaceSettings {
     @Value("${insightface.verify.on-weak:REVIEW}")
     private String verifyOnWeak;
 
+    // ---- Exclusion library (guards and others working in front of the cameras) ------------------
+
+    /**
+     * A captured face at least this similar (cosine) to any excluded person's sample is dropped:
+     * no face-library capture, no review item, no attendance. Only applied when the camera did not
+     * recognise the face and InsightFace found no employee at or above the high threshold.
+     */
+    @Value("${insightface.exclusion.threshold:0.55}")
+    private double exclusionThreshold;
+
+    /** Maximum reference photos per excluded person. */
+    @Value("${insightface.exclusion.max-per-person:20}")
+    private int exclusionMaxPerPerson;
+
+    /** Default look-back (days) for "also remove similar captures from the library now". */
+    @Value("${insightface.exclusion.remove-similar-days:7}")
+    private int exclusionRemoveSimilarDays;
+
     // ---- Calibration (phase 4) ------------------------------------------------------------------
 
     /** Target false-accept rate used to recommend the high threshold (e.g. 0.001 = 0.1%). */

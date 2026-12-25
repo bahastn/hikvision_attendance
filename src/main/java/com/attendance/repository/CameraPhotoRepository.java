@@ -59,6 +59,10 @@ public interface CameraPhotoRepository extends JpaRepository<CameraPhoto, Long>,
 
     long countByCaptureTimeGreaterThanEqual(LocalDateTime from);
 
+    /** Unknown (unmatched, un-enrolled) photos since a time, newest first; paged to bound the scan. */
+    List<CameraPhoto> findByKnownFalseAndEmployeeIsNullAndCaptureTimeGreaterThanEqualOrderByCaptureTimeDesc(
+            LocalDateTime from, org.springframework.data.domain.Pageable pageable);
+
     @Query("select p.sourceKey from CameraPhoto p where p.cameraId = :cameraId "
             + "and p.captureTime >= :from and p.captureTime <= :to")
     List<String> findSourceKeys(@Param("cameraId") Long cameraId,
