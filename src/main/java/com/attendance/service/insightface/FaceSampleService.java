@@ -289,13 +289,9 @@ public class FaceSampleService {
                         EmployeeFaceSample.Source.MANUAL_CONFIRMED));
         long total = sampleRepository.countByEmployeeId(employeeDbId);
         // How many of the oldest learned samples must go to make room for one more.
-        int removeCount = 0;
-        while (removeCount < learned.size()
-                && (learned.size() - removeCount >= settings.getMaxLearnedPerEmployee()
-                || total - removeCount >= settings.getMaxSamplesPerEmployee())) {
-            removeCount++;
-        }
-        if (total - removeCount >= settings.getMaxSamplesPerEmployee()) {
+        int removeCount = SampleRotation.evictionCount(learned.size(), total,
+                settings.getMaxLearnedPerEmployee(), settings.getMaxSamplesPerEmployee());
+        if (!SampleRotation.hasRoom(total, removeCount, settings.getMaxSamplesPerEmployee())) {
             return null; // only uploaded/enrollment photos left and the employee is at the limit
         }
         String imageUrl;
