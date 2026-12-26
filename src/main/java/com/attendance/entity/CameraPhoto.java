@@ -116,6 +116,17 @@ public class CameraPhoto {
     @Column(name = "created_at")
     private LocalDateTime createdAt;
 
+    /**
+     * L2-normalized probe embedding of this capture (little-endian, 4 bytes per float), cached so the
+     * bulk jobs ("remove similar", "find other captures", diagnostics) never re-analyse the same photo.
+     * Null until the capture is first embedded; {@code embeddingModel} records which model produced it.
+     */
+    @Column(name = "embedding", length = 8192)
+    private byte[] embedding;
+
+    @Column(name = "embedding_model", length = 64)
+    private String embeddingModel;
+
     @PrePersist
     protected void onCreate() {
         if (createdAt == null) {

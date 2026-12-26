@@ -84,10 +84,19 @@ public class InsightFaceService {
      * scores are unreliable) → rank employees by their samples → decide with the margin rule.
      */
     public RecognitionResult recognize(byte[] jpeg) {
+        return recognize(jpeg, InsightFaceClient.Priority.LIVE);
+    }
+
+    /** Recognize a capture as a BULK call (diagnostics and other batch scans). */
+    public RecognitionResult recognizeBulk(byte[] jpeg) {
+        return recognize(jpeg, InsightFaceClient.Priority.BULK);
+    }
+
+    private RecognitionResult recognize(byte[] jpeg, InsightFaceClient.Priority priority) {
         if (!isEnabled() || jpeg == null || jpeg.length == 0) {
             return RecognitionResult.noMatch("DISABLED", null, null);
         }
-        Probe probe = probe(jpeg);
+        Probe probe = probe(jpeg, priority);
         if (!probe.usable()) {
             return RecognitionResult.noMatch(probe.reason(), probe.face(), null);
         }
@@ -103,10 +112,14 @@ public class InsightFaceService {
 
     /** Detect the main face in a picture and apply the probe quality gate. */
     Probe probe(byte[] jpeg) {
+        return probe(jpeg, InsightFaceClient.Priority.LIVE);
+    }
+
+    Probe probe(byte[] jpeg, InsightFaceClient.Priority priority) {
         if (jpeg == null || jpeg.length == 0) {
             return new Probe(null, null, "NO_FACE", jpeg);
         }
-        List<DetectedFace> faces = client.embed(jpeg);
+        List<DetectedFace> faces = client.embed(jpeg, priority);
         DetectedFace face = FaceQuality.primaryFace(faces, settings.getProbeMinDetScore());
         if (face == null) {
             return new Probe(null, null, "NO_FACE", jpeg);
@@ -225,6 +238,15 @@ public class InsightFaceService {
         return retry.unusablePicture() ? first : retry;
     }
 
+    /** Rank an already-computed probe embedding against the gallery (no sidecar call). For callers
+     *  that hold a cached capture embedding and want the full recognition result. */
+    public RecognitionResult matchProbe(float[] probe) {
+        if (!isEnabled() || probe == null || probe.length == 0) {
+            return RecognitionResult.noMatch("DISABLED", null, probe);
+        }
+        return match(probe, null);
+    }
+
     /** Rank a probe embedding against the gallery and decide the band (with the margin rule). */
     RecognitionResult match(float[] probe, DetectedFace face) {
         Map<Long, List<FaceMatcher.Sample>> snapshot = gallery.snapshot();
@@ -282,6 +304,14 @@ public class InsightFaceService {
             return null;
         }
         return probe(jpeg).vector();
+    }
+
+    /** As {@link #probeVector} but marks the sidecar call BULK (for batch scans). */
+    public float[] probeVectorBulk(byte[] jpeg) {
+        if (!isEnabled()) {
+            return null;
+        }
+        return probe(jpeg, InsightFaceClient.Priority.BULK).vector();
     }
 
     public boolean verifyWeakGoesToReview() {

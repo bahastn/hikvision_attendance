@@ -14,6 +14,12 @@ WorkingDirectory=/home/attendance/insightface-service
 Environment=INSIGHTFACE_MODEL=buffalo_l
 Environment=INSIGHTFACE_CTX_ID=-1
 Environment=INSIGHTFACE_DET_SIZE=640
+# CPU budget: at most THREADS cores per inference, one inference at a time. With these set,
+# the app no longer pins every core during a backfill or "remove similar", so the temporary
+# override (AllowedCPUs / CPUQuota / Nice in /etc/systemd/system/insightface.service.d/)
+# is no longer needed and should be removed: `systemctl revert insightface` then reload.
+Environment=INSIGHTFACE_THREADS=4
+Environment=INSIGHTFACE_CONCURRENCY=1
 
 # Run uvicorn straight from the venv (no shell needed).
 ExecStart=/home/attendance/insightface-service/.venv/bin/uvicorn app:app --host 127.0.0.1 --port 8099

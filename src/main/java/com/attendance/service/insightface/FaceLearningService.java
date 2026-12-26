@@ -56,7 +56,7 @@ public class FaceLearningService {
 
     private void learnFromReview(FaceEmbeddingEvents.CaptureConfirmed event) throws Exception {
         byte[] jpeg = sampleService.readStoredImage(event.imageUrl());
-        List<DetectedFace> faces = client.embed(jpeg);
+        List<DetectedFace> faces = client.embed(jpeg, InsightFaceClient.Priority.BULK);
         DetectedFace face = FaceQuality.primaryFace(faces, settings.getLearnMinDetScore());
         if (face == null) {
             log.info("Confirmed capture #{} not learned: no face found", event.captureId());

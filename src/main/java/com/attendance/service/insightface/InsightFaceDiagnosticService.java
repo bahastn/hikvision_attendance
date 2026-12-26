@@ -5,6 +5,7 @@ import com.attendance.entity.CameraPhoto;
 import com.attendance.entity.Employee;
 import com.attendance.repository.EmployeeRepository;
 import com.attendance.service.CameraPhotoService;
+import com.attendance.service.CaptureEmbeddingCache;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -37,6 +38,7 @@ public class InsightFaceDiagnosticService {
     private final InsightFaceGallery gallery;
     private final FaceSampleService faceSampleService;
     private final CameraPhotoService cameraPhotoService;
+    private final CaptureEmbeddingCache captureEmbeddingCache;
     private final InsightFaceSettings settings;
 
     public Map<String, Object> diagnose(String employeeId, int hours, int maxCaptures) {
@@ -118,17 +120,26 @@ public class InsightFaceDiagnosticService {
             List<CameraPhoto> unknowns = cameraPhotoService.unknownSince(from, Math.max(1, maxCaptures));
             for (CameraPhoto photo : unknowns) {
                 scanned++;
-                Optional<byte[]> bytes = cameraPhotoService.readSnapshotBytes(photo.getId());
-                if (bytes.isEmpty()) {
-                    unreadable++;
-                    continue;
-                }
                 InsightFaceService.RecognitionResult r;
-                try {
-                    r = insightFaceService.recognize(bytes.get());
-                } catch (RuntimeException e) {
-                    unreadable++;
-                    continue;
+                float[] cached = captureEmbeddingCache.cachedVector(photo);
+                if (cached != null) {
+                    // Already embedded on a previous scan: rank the stored vector, no sidecar call.
+                    r = insightFaceService.matchProbe(cached);
+                } else {
+                    Optional<byte[]> bytes = cameraPhotoService.readSnapshotBytes(photo.getId());
+                    if (bytes.isEmpty()) {
+                        unreadable++;
+                        continue;
+                    }
+                    try {
+                        r = insightFaceService.recognizeBulk(bytes.get());
+                    } catch (RuntimeException e) {
+                        unreadable++;
+                        continue;
+                    }
+                    if (r.probe() != null) {
+                        captureEmbeddingCache.store(photo.getId(), r.probe());
+                    }
                 }
                 String reason = r.reason() != null ? r.reason().split(":")[0] : r.band().name();
                 reasonCounts.merge(reason, 1, Integer::sum);

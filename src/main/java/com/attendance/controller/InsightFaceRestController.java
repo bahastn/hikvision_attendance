@@ -89,16 +89,27 @@ public class InsightFaceRestController {
     }
 
     /**
-     * Generate embeddings for active employees that have an enrolled photo but no embedding yet.
-     * Runs in the background; returns immediately.
+     * Build embeddings for active employees that have no sample yet, taking each photo from the
+     * enrolled file, the employee's faceImageUrl, or the camera library. Runs in the background;
+     * poll {@code /backfill/status} for progress and the summary.
      */
     @PostMapping("/backfill")
     @RequiresPermission(module = FACE_RECOGNITION, action = MODIFY)
-    public ResponseEntity<ApiResponse<Void>> backfill() {
+    public ResponseEntity<ApiResponse<InsightFaceBackfillService.Progress>> backfill() {
         if (!client.isEnabled()) {
             return ResponseEntity.ok(ApiResponse.error("InsightFace is disabled (set insightface.enabled=true)"));
         }
+        if (backfillService.isRunning()) {
+            return ResponseEntity.ok(ApiResponse.success("Rebuild already running", backfillService.progress()));
+        }
         backfillService.backfillAsync();
-        return ResponseEntity.ok(ApiResponse.success("Backfill started in the background", null));
+        return ResponseEntity.ok(ApiResponse.success("Rebuild started in the background", backfillService.progress()));
+    }
+
+    /** Progress and last summary of the rebuild (for the button's live status). */
+    @GetMapping("/backfill/status")
+    @RequiresPermission(module = FACE_RECOGNITION, action = VIEW)
+    public ResponseEntity<ApiResponse<InsightFaceBackfillService.Progress>> backfillStatus() {
+        return ResponseEntity.ok(ApiResponse.success(backfillService.progress()));
     }
 }

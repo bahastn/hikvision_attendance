@@ -359,12 +359,18 @@
             <span class="card-title">
                 <i class="fas fa-chart-column icon-spacing"></i><span th:text="#{calibration.title}">Recognition accuracy (InsightFace)</span>
             </span>
-            <button class="btn btn-secondary" id="btn-run-calibration" type="button">
-                <i class="fas fa-flask"></i> <span th:text="#{calibration.run}">Analyse thresholds</span>
-            </button>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <button class="btn btn-secondary" id="btn-rebuild-photos" type="button" style="display:none;">
+                    <i class="fas fa-images"></i> <span th:text="#{calibration.rebuild}">Rebuild InsightFace photos</span>
+                </button>
+                <button class="btn btn-secondary" id="btn-run-calibration" type="button">
+                    <i class="fas fa-flask"></i> <span th:text="#{calibration.run}">Analyse thresholds</span>
+                </button>
+            </div>
         </div>
         <div class="card-body">
             <div id="insightface-status" class="calibration-status"></div>
+            <div id="rebuild-status" style="font-size:13px;margin:8px 0;display:none;"></div>
             <p style="color:var(--hk-text-muted);font-size:13px;margin:10px 0;" th:text="#{calibration.hint}">Measures how similar photos of the same person are, compared with photos of different people, and recommends thresholds.</p>
             <div id="calibration-result"></div>
         </div>
@@ -569,6 +575,7 @@
                             </div>
                         </div>
                     </div>
+                    <div class="alert alert-danger" id="cx-exclude-error" style="display:none;margin-top:12px;"></div>
                 </div>
                 <div class="modal-footer">
                     <button type="button" class="btn btn-secondary" id="cx-exclude-cancel" th:text="#{employees.form.cancel}">Cancel</button>
@@ -698,6 +705,7 @@
         removeDays: /*[[#{faceExclusion.removeSimilarDays}]]*/ 'from the last {0} days',
         exAdded: /*[[#{faceExclusion.added}]]*/ 'Added to the exclusion list',
         exAddedRemoved: /*[[#{faceExclusion.addedRemoved}]]*/ 'Added to the exclusion list. {0} similar captures removed.',
+        exRemoving: /*[[#{faceExclusion.removing}]]*/ 'Removing similar captures… {0}/{1} scanned, {2} removed',
         exAddFailed: /*[[#{faceExclusion.addFailed}]]*/ 'Could not add to the exclusion list',
         exLabelRequired: /*[[#{faceExclusion.labelRequired}]]*/ 'Enter a label for the new person',
         exEmpty: /*[[#{faceExclusion.empty}]]*/ 'No one is on the exclusion list yet.',
@@ -714,7 +722,23 @@
         exCreateTitle: /*[[#{faceExclusion.createTitle}]]*/ 'New excluded person',
         exEditTitle: /*[[#{faceExclusion.editTitle}]]*/ 'Edit person',
         exLoadFailed: /*[[#{faceExclusion.loadFailed}]]*/ 'Could not load the exclusion list',
-        exDeleted: /*[[#{faceExclusion.deleted}]]*/ 'Removed from the exclusion list'
+        exDeleted: /*[[#{faceExclusion.deleted}]]*/ 'Removed from the exclusion list',
+
+        xcode_NO_FACE: /*[[#{faceExclusion.code.NO_FACE}]]*/ 'No face found in the photo',
+        xcode_MULTIPLE_FACES: /*[[#{faceExclusion.code.MULTIPLE_FACES}]]*/ 'More than one face in the photo',
+        xcode_FACE_TOO_SMALL: /*[[#{faceExclusion.code.FACE_TOO_SMALL}]]*/ 'Face too small in the photo',
+        xcode_TURNED_AWAY: /*[[#{faceExclusion.code.TURNED_AWAY}]]*/ 'Head turned too far',
+        xcode_TILTED: /*[[#{faceExclusion.code.TILTED}]]*/ 'Head tilted too far',
+        xcode_BLURRY: /*[[#{faceExclusion.code.BLURRY}]]*/ 'Photo too blurry',
+        xcode_LOW_DETECTION: /*[[#{faceExclusion.code.LOW_DETECTION}]]*/ 'Face not clear enough',
+        xcode_DUPLICATE: /*[[#{faceExclusion.code.DUPLICATE}]]*/ 'Almost identical to an existing photo',
+        xcode_LIMIT_REACHED: /*[[#{faceExclusion.code.LIMIT_REACHED}]]*/ 'Photo limit reached — delete one first',
+        xcode_NO_IMAGE: /*[[#{faceExclusion.code.NO_IMAGE}]]*/ 'The photo is missing on the server',
+        xcode_SERVICE_UNAVAILABLE: /*[[#{faceExclusion.code.SERVICE_UNAVAILABLE}]]*/ 'The InsightFace service is not reachable',
+        xcode_DISABLED: /*[[#{faceExclusion.code.DISABLED}]]*/ 'InsightFace is turned off',
+        xcode_INVALID_IMAGE: /*[[#{faceExclusion.code.INVALID_IMAGE}]]*/ 'The photo could not be read',
+        xcode_STORAGE_ERROR: /*[[#{faceExclusion.code.STORAGE_ERROR}]]*/ 'Could not save the photo',
+        xcode_ERROR: /*[[#{faceExclusion.code.ERROR}]]*/ 'Something went wrong'
     };
 </script>
 <script>
@@ -1363,6 +1387,7 @@
             $('cx-exclude-note').value = '';
             $('cx-exclude-remove').checked = false;
             $('cx-exclude-remove-days').textContent = ' ' + fmt(T.removeDays, state.removeSimilarDays);
+            setExcludeError('');
             await populateExcludePersons();
             toggleExcludeNew();
             $('cx-exclude-modal').classList.add('active');
@@ -1393,25 +1418,68 @@
             const btn = $('cx-exclude-save');
             state.excludeSaving = true;
             btn.disabled = true;
+            setExcludeError('');
             try {
                 const res = await getJson('/api/face-exclusions/from-capture/' + state.excludeId, {
                     method: 'POST',
                     headers: { 'Accept': 'application/json', 'Content-Type': 'application/x-www-form-urlencoded' },
                     body: params.toString()
                 });
-                const removed = (res && res.removedCount) || 0;
-                toast(removed > 0 ? fmt(T.exAddedRemoved, removed) : T.exAdded, 'success');
+                if (res && res.accepted === false) {
+                    // Keep the dialog open and show the reason (localized) so the user can fix it.
+                    setExcludeError(exclusionReason(res.code, res.message));
+                    return;
+                }
+                toast(T.exAdded, 'success');
                 closeExclude();
                 closePhoto();
                 state.excludedPersons = null;
                 loadPhotos(state.page);
                 loadCounters();
+                // "Remove similar" now runs in the background: follow its progress and report the count.
+                if (res && res.removeSimilarStarted) {
+                    pollRemoveSimilar();
+                }
             } catch (err) {
-                toast(T.exAddFailed + ': ' + err.message, 'error');
+                setExcludeError(T.exAddFailed + ': ' + err.message);
             } finally {
                 state.excludeSaving = false;
                 btn.disabled = false;
             }
+        }
+
+        /** Poll the background "remove similar" job and toast its progress, then the final count. */
+        function pollRemoveSimilar() {
+            if (state.removeSimilarTimer) clearTimeout(state.removeSimilarTimer);
+            const tick = async () => {
+                let p = null;
+                try {
+                    const resp = await getJson('/api/face-exclusions/remove-similar/status');
+                    p = resp;
+                } catch (e) { return; }
+                if (p && p.running) {
+                    toast(fmt(T.exRemoving, p.done || 0, p.total || 0, p.removed || 0), 'info');
+                    state.removeSimilarTimer = setTimeout(tick, 2000);
+                } else if (p && p.finished) {
+                    toast(fmt(T.exAddedRemoved, p.removed || 0), 'success');
+                    state.excludedPersons = null;
+                    loadPhotos(state.page);
+                    loadCounters();
+                }
+            };
+            state.removeSimilarTimer = setTimeout(tick, 1500);
+        }
+
+        /** Localized rejection text for an exclusion code, with the server's detail appended. */
+        function exclusionReason(code, detail) {
+            const label = T['xcode_' + code] || T.exAddFailed;
+            return detail && String(detail).trim() ? label + ' — ' + detail : label;
+        }
+        function setExcludeError(message) {
+            const box = $('cx-exclude-error');
+            if (!box) return;
+            box.textContent = message || '';
+            box.style.display = message ? '' : 'none';
         }
 
         // ---------- excluded-people panel ----------
@@ -1489,8 +1557,14 @@
                     form.append('file', f);
                     try {
                         const resp = await app.ajaxUpload('/api/face-exclusions/persons/' + personId + '/samples', form);
-                        if (resp && resp.success) { added++; }
-                        else { rejected++; if (resp && resp.message) toast(resp.message, 'info'); }
+                        const body = resp && resp.data;
+                        if (resp && resp.success && body && body.accepted) {
+                            added++;
+                        } else {
+                            rejected++;
+                            const reason = body ? exclusionReason(body.code, body.message) : (resp && resp.message);
+                            if (reason) toast(reason, 'info');
+                        }
                     } catch (e) { rejected++; }
                 }
                 toast(fmt(T.exUploadResult, added, rejected), added ? 'success' : 'info');

@@ -10,7 +10,6 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
-import java.io.IOException;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -87,21 +86,32 @@ public class FaceExclusionRestController {
 
     @PostMapping("/persons/{id}/samples")
     @RequiresPermission(module = FACE_EXCLUSION, action = MODIFY)
-    public ResponseEntity<ApiResponse<FaceExclusionService.AddOutcome>> addSample(
+    public ResponseEntity<ApiResponse<Map<String, Object>>> addSample(
             @PathVariable Long id, @RequestParam("file") MultipartFile file) {
         if (file == null || file.isEmpty()) {
-            return ResponseEntity.ok(ApiResponse.error("No photo provided"));
+            return ResponseEntity.ok(ApiResponse.success(outcomeBody(
+                    FaceExclusionService.AddOutcome.reject("NO_IMAGE", "No photo provided"))));
         }
         try {
             FaceExclusionService.AddOutcome outcome = exclusionService.addUploadedSample(id, file.getBytes(), currentUser());
-            return outcome.accepted()
-                    ? ResponseEntity.ok(ApiResponse.success(outcome.message(), outcome))
-                    : ResponseEntity.ok(ApiResponse.error(outcome.message()));
-        } catch (IOException e) {
-            return ResponseEntity.ok(ApiResponse.error("Could not read the photo: " + e.getMessage()));
+            return ResponseEntity.ok(ApiResponse.success(outcomeBody(outcome)));
         } catch (IllegalArgumentException e) {
             return ResponseEntity.ok(ApiResponse.error(e.getMessage()));
+        } catch (Exception e) {
+            log.warn("Adding an exclusion photo to person #{} failed: {}", id, e.getMessage(), e);
+            return ResponseEntity.ok(ApiResponse.success(outcomeBody(
+                    FaceExclusionService.AddOutcome.reject("ERROR", "Could not add the photo: " + e.getMessage()))));
         }
+    }
+
+    /** accepted/code/message (+ sample) so the dialog can show the reason and keep itself open. */
+    private static Map<String, Object> outcomeBody(FaceExclusionService.AddOutcome outcome) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("accepted", outcome.accepted());
+        body.put("code", outcome.code());
+        body.put("message", outcome.message());
+        body.put("sample", outcome.sample());
+        return body;
     }
 
     @DeleteMapping("/persons/{id}/samples/{sampleId}")
@@ -118,9 +128,12 @@ public class FaceExclusionRestController {
     // ---- Exclude from a capture -----------------------------------------------------------------
 
     /**
-     * Exclude the person in an unknown capture (Camera Photos archive id). Either adds the capture to
-     * an existing excluded person ({@code personId}) or creates one from {@code label} first; may then
-     * remove similar captures from the last {@code removeSimilarDays} days.
+     * Exclude the person in an unknown capture (Camera Photos archive id). Adds the capture to an
+     * existing excluded person ({@code personId}), to one whose label matches {@code label}, or to a
+     * new one — atomically, so a rejected photo leaves no empty person. May then remove similar
+     * captures from the last {@code removeSimilarDays} days. Always returns an ApiResponse (never a
+     * raw 500): the body carries {@code accepted}/{@code code}/{@code message} so the dialog can show
+     * the reason in the user's language and stay open.
      */
     @PostMapping("/from-capture/{captureId}")
     @RequiresPermission(module = FACE_EXCLUSION, action = MODIFY)
@@ -132,37 +145,59 @@ public class FaceExclusionRestController {
             @RequestParam(required = false, defaultValue = "false") boolean removeSimilar,
             @RequestParam(required = false, defaultValue = "0") int removeSimilarDays) {
         try {
-            Long targetPerson = personId;
-            boolean created = false;
-            if (targetPerson == null) {
-                targetPerson = exclusionService.createPerson(label, note, currentUser()).getId();
-                created = true;
+            FaceExclusionService.CaptureExclusion result =
+                    exclusionService.excludeFromCapture(captureId, personId, label, note, currentUser());
+            Map<String, Object> body = outcomeBody(result.outcome());
+            body.put("personId", result.personId());
+            body.put("personCreated", result.personCreated());
+            if (result.outcome().accepted()) {
+                // "Remove similar" runs in the background so the dialog returns at once; the UI then
+                // polls /remove-similar/status for progress and the final count.
+                boolean started = removeSimilar && result.personId() != null;
+                if (started) {
+                    exclusionService.removeSimilarCapturesAsync(result.personId(), removeSimilarDays);
+                }
+                body.put("removeSimilarStarted", started);
+                body.put("person", exclusionService.getPerson(result.personId()));
+            } else {
+                body.put("removeSimilarStarted", false);
             }
-            FaceExclusionService.AddOutcome outcome = exclusionService.addFromCapture(targetPerson, captureId, currentUser());
-            if (!outcome.accepted()) {
-                return ResponseEntity.ok(ApiResponse.error(outcome.message()));
-            }
-            int removed = removeSimilar ? exclusionService.removeSimilarCaptures(targetPerson, removeSimilarDays) : 0;
-            Map<String, Object> body = new LinkedHashMap<>();
-            body.put("personId", targetPerson);
-            body.put("personCreated", created);
-            body.put("removedCount", removed);
-            body.put("person", exclusionService.getPerson(targetPerson));
             return ResponseEntity.ok(ApiResponse.success(body));
         } catch (IllegalArgumentException e) {
             return ResponseEntity.ok(ApiResponse.error(e.getMessage()));
+        } catch (Exception e) {
+            log.warn("Excluding capture #{} failed: {}", captureId, e.getMessage(), e);
+            return ResponseEntity.ok(ApiResponse.success(outcomeBody(
+                    FaceExclusionService.AddOutcome.reject("ERROR", "Could not add to the exclusion list: " + e.getMessage()))));
         }
     }
 
-    /** Remove similar captures for an existing excluded person on demand. */
-    @PostMapping("/persons/{id}/remove-similar")
+    /** Remove excluded people who have no photos (orphans from older failed attempts). */
+    @PostMapping("/cleanup-empty")
     @RequiresPermission(module = FACE_EXCLUSION, action = MODIFY)
-    public ResponseEntity<ApiResponse<Map<String, Object>>> removeSimilar(
-            @PathVariable Long id, @RequestParam(required = false, defaultValue = "0") int days) {
-        int removed = exclusionService.removeSimilarCaptures(id, days);
+    public ResponseEntity<ApiResponse<Map<String, Object>>> cleanupEmpty() {
+        int removed = exclusionService.deleteEmptyPersons();
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("removedCount", removed);
         return ResponseEntity.ok(ApiResponse.success(body));
+    }
+
+    /** Start "remove similar captures" for an existing excluded person in the background. */
+    @PostMapping("/persons/{id}/remove-similar")
+    @RequiresPermission(module = FACE_EXCLUSION, action = MODIFY)
+    public ResponseEntity<ApiResponse<FaceExclusionService.RemoveSimilarProgress>> removeSimilar(
+            @PathVariable Long id, @RequestParam(required = false, defaultValue = "0") int days) {
+        if (!exclusionService.isRemoveSimilarRunning()) {
+            exclusionService.removeSimilarCapturesAsync(id, days);
+        }
+        return ResponseEntity.ok(ApiResponse.success(exclusionService.removeSimilarProgress()));
+    }
+
+    /** Progress and final count of the background "remove similar" job. */
+    @GetMapping("/remove-similar/status")
+    @RequiresPermission(module = FACE_EXCLUSION, action = VIEW)
+    public ResponseEntity<ApiResponse<FaceExclusionService.RemoveSimilarProgress>> removeSimilarStatus() {
+        return ResponseEntity.ok(ApiResponse.success(exclusionService.removeSimilarProgress()));
     }
 
     private static String currentUser() {

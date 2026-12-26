@@ -39,6 +39,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Collectors;
 
 /**
@@ -62,6 +63,7 @@ public class FaceExclusionService {
     private final InsightFaceClient client;
     private final InsightFaceSettings settings;
     private final CameraPhotoService cameraPhotoService;
+    private final CaptureEmbeddingCache captureEmbeddingCache;
     private final SecurityAuditService audit;
 
     @Value("${attendance.face-storage-dir:faces}")
@@ -73,11 +75,11 @@ public class FaceExclusionService {
 
     /** Result of adding one photo: accepted (with the new sample) or rejected with a reason code. */
     public record AddOutcome(boolean accepted, String code, String message, FaceExclusionSampleDTO sample) {
-        static AddOutcome ok(FaceExclusionSampleDTO sample) {
+        public static AddOutcome ok(FaceExclusionSampleDTO sample) {
             return new AddOutcome(true, "OK", "Photo added", sample);
         }
 
-        static AddOutcome reject(String code, String message) {
+        public static AddOutcome reject(String code, String message) {
             return new AddOutcome(false, code, message, null);
         }
     }
@@ -148,78 +150,134 @@ public class FaceExclusionService {
     /** Add one uploaded photo to an excluded person (quality-checked, de-duplicated). */
     @Transactional
     public AddOutcome addUploadedSample(Long personId, byte[] rawPhoto, String username) {
-        return addSample(personId, rawPhoto, FaceExclusionSample.Source.UPLOADED, null, username);
+        FaceExclusionPerson person = personRepository.findById(personId)
+                .orElseThrow(() -> new IllegalArgumentException("Excluded person not found"));
+        // Uploads use a moderate policy (the learning policy): not as strict as reference samples.
+        Prepared prepared = prepare(rawPhoto, settings.learnPolicy(), true);
+        if (prepared.reject() != null) {
+            return prepared.reject();
+        }
+        return storeSample(person, prepared, FaceExclusionSample.Source.UPLOADED, null, username);
+    }
+
+    /** Outcome of an atomic "exclude this capture": the add result plus which person it went to. */
+    public record CaptureExclusion(AddOutcome outcome, Long personId, boolean personCreated) {
     }
 
     /**
-     * Add a camera capture (Camera Photos archive id) as a FROM_CAPTURE sample of an excluded person.
-     * Used by the "Exclude" button on an unknown capture card.
+     * Exclude the person in an unknown camera capture (Camera Photos archive id). <b>Atomic:</b> the
+     * capture is embedded and quality-checked <i>first</i>, and the excluded person is created — or
+     * matched by label (case-insensitive), or taken by {@code personId} — only once the photo is
+     * accepted. So a rejected photo never leaves an empty person behind, and a retry does not pile up
+     * duplicate people. Uses the lenient exclusion-capture policy (camera crops are small).
      */
     @Transactional
-    public AddOutcome addFromCapture(Long personId, Long photoId, String username) {
+    public CaptureExclusion excludeFromCapture(Long photoId, Long personId, String label, String note,
+                                               String username) {
         byte[] bytes = cameraPhotoService.readSnapshotBytes(photoId).orElse(null);
         if (bytes == null || bytes.length == 0) {
-            return AddOutcome.reject("NO_IMAGE", "The photo file is missing on the server");
+            return new CaptureExclusion(
+                    AddOutcome.reject("NO_IMAGE", "The photo file is missing on the server"), null, false);
         }
-        return addSample(personId, bytes, FaceExclusionSample.Source.FROM_CAPTURE, photoId, username);
+        Prepared prepared = prepare(bytes, settings.exclusionCapturePolicy(), false);
+        if (prepared.reject() != null) {
+            return new CaptureExclusion(prepared.reject(), personId, false);
+        }
+        // The photo is good: only now resolve or create the person.
+        FaceExclusionPerson person;
+        boolean created = false;
+        if (personId != null) {
+            person = personRepository.findById(personId)
+                    .orElseThrow(() -> new IllegalArgumentException("Excluded person not found"));
+        } else {
+            String cleanLabel = requireLabel(label);
+            person = personRepository.findFirstByLabelIgnoreCase(cleanLabel).orElse(null);
+            if (person == null) {
+                person = personRepository.save(FaceExclusionPerson.builder()
+                        .label(cleanLabel)
+                        .note(trimToLength(note, 1000))
+                        .createdBy(username)
+                        .build());
+                created = true;
+                audit.record("FACE_EXCLUSION_PERSON_CREATED", "#" + person.getId(), "label=" + cleanLabel, true);
+            }
+        }
+        AddOutcome outcome = storeSample(person, prepared, FaceExclusionSample.Source.FROM_CAPTURE, photoId, username);
+        if (!outcome.accepted() && created) {
+            // Brand-new person but the photo was rejected at store time (limit/duplicate): remove the
+            // empty person in the same transaction so no orphan is left.
+            personRepository.delete(person);
+            return new CaptureExclusion(outcome, null, false);
+        }
+        return new CaptureExclusion(outcome, person.getId(), created);
     }
 
-    private AddOutcome addSample(Long personId, byte[] rawPhoto, FaceExclusionSample.Source source,
-                                 Long sourceCaptureId, String username) {
-        if (!isEnabled()) {
-            return AddOutcome.reject("DISABLED", "InsightFace is disabled (set insightface.enabled=true)");
-        }
-        FaceExclusionPerson person = personRepository.findById(personId)
-                .orElseThrow(() -> new IllegalArgumentException("Excluded person not found"));
+    /** A photo embedded and quality-checked, ready to store — or a rejection to return as-is. */
+    private record Prepared(AddOutcome reject, DetectedFace face, float[] vector, double quality, byte[] jpeg) {
+    }
 
+    private static Prepared rejected(AddOutcome reject) {
+        return new Prepared(reject, null, null, 0.0, null);
+    }
+
+    /** Normalise, embed and quality-check a photo against {@code policy}. Never creates anything. */
+    private Prepared prepare(byte[] rawPhoto, FaceQuality.Policy policy, boolean enrollmentCheck) {
+        if (!isEnabled()) {
+            return rejected(AddOutcome.reject("DISABLED", "InsightFace is disabled (set insightface.enabled=true)"));
+        }
         byte[] jpeg;
         try {
             jpeg = JpegUtil.toJpeg(rawPhoto, settings.getMaxImageSide());
         } catch (IllegalArgumentException e) {
-            return AddOutcome.reject("INVALID_IMAGE", e.getMessage());
+            return rejected(AddOutcome.reject("INVALID_IMAGE", e.getMessage()));
         }
+        List<DetectedFace> faces = client.embed(jpeg);
+        if (faces.isEmpty() && !client.isAvailable()) {
+            return rejected(AddOutcome.reject("SERVICE_UNAVAILABLE", "The InsightFace service is not reachable"));
+        }
+        // Uploads expect one clear person (assessEnrollment); captures just take the main face.
+        FaceQuality.Assessment assessment = enrollmentCheck
+                ? FaceQuality.assessEnrollment(faces, policy)
+                : FaceQuality.assess(FaceQuality.primaryFace(faces, policy.minDetScore()), policy);
+        if (!assessment.ok()) {
+            return rejected(AddOutcome.reject(assessment.issue().name(), assessment.detail()));
+        }
+        DetectedFace face = FaceQuality.primaryFace(faces, policy.minDetScore());
+        float[] vector = EmbeddingCodec.normalize(face.embedding());
+        return new Prepared(null, face, vector, assessment.score(), jpeg);
+    }
 
+    /** Store an already-prepared photo on a person: limit + duplicate checks, file, row, gallery. */
+    private AddOutcome storeSample(FaceExclusionPerson person, Prepared prepared,
+                                   FaceExclusionSample.Source source, Long sourceCaptureId, String username) {
+        Long personId = person.getId();
         List<FaceExclusionSample> existing = sampleRepository.findByPersonIdOrderByCreatedAtAsc(personId);
         if (existing.size() >= settings.getExclusionMaxPerPerson()) {
             return AddOutcome.reject("LIMIT_REACHED", "This person already has " + existing.size()
                     + " photos (limit " + settings.getExclusionMaxPerPerson() + "). Delete one first.");
         }
-
-        List<DetectedFace> faces = client.embed(jpeg);
-        if (faces.isEmpty() && !client.isAvailable()) {
-            return AddOutcome.reject("SERVICE_UNAVAILABLE", "The InsightFace service is not reachable");
-        }
-        FaceQuality.Assessment assessment = FaceQuality.assessEnrollment(faces, settings.samplePolicy());
-        if (!assessment.ok()) {
-            return AddOutcome.reject(assessment.issue().name(), assessment.detail());
-        }
-        DetectedFace face = FaceQuality.primaryFace(faces, settings.getSampleMinDetScore());
-        float[] vector = EmbeddingCodec.normalize(face.embedding());
-
-        double duplicate = FaceMatcher.maxSimilarity(vector, toSamples(existing));
+        double duplicate = FaceMatcher.maxSimilarity(prepared.vector(), toSamples(existing));
         if (duplicate >= settings.getDuplicateSimilarity()) {
             return AddOutcome.reject("DUPLICATE", String.format(
                     "Almost identical to a photo this person already has (similarity %.2f). "
                             + "Use a different angle, lighting or expression.", duplicate));
         }
-
         String imageUrl;
         try {
-            imageUrl = writeSampleFile(personId, jpeg);
+            imageUrl = writeSampleFile(personId, prepared.jpeg());
         } catch (IOException e) {
             log.warn("Could not store exclusion sample for person #{}: {}", personId, e.getMessage());
             return AddOutcome.reject("STORAGE_ERROR", "Could not save the photo: " + e.getMessage());
         }
-
         FaceExclusionSample saved = sampleRepository.save(FaceExclusionSample.builder()
                 .personId(personId)
                 .source(source)
                 .imageUrl(imageUrl)
-                .embedding(EmbeddingCodec.toBytes(vector))
-                .dim(vector.length)
+                .embedding(EmbeddingCodec.toBytes(prepared.vector()))
+                .dim(prepared.vector().length)
                 .model(settings.getModel())
-                .detScore(face.detScore())
-                .qualityScore(assessment.score())
+                .detScore(prepared.face().detScore())
+                .qualityScore(prepared.quality())
                 .sourceCaptureId(sourceCaptureId)
                 .createdBy(username)
                 .build());
@@ -227,6 +285,27 @@ public class FaceExclusionService {
         audit.record("FACE_EXCLUSION_SAMPLE_ADDED", "person #" + personId,
                 "sample #" + saved.getId() + ", source=" + source + ", label=" + person.getLabel(), true);
         return AddOutcome.ok(toDTO(saved));
+    }
+
+    /** Delete excluded people who have no photos (e.g. orphans from older failed attempts). */
+    @Transactional
+    public int deleteEmptyPersons() {
+        int removed = 0;
+        for (FaceExclusionPerson p : personRepository.findAllByOrderByLabelAsc()) {
+            if (sampleRepository.countByPersonId(p.getId()) == 0) {
+                Long id = p.getId();
+                hitRepository.deleteByPersonId(id);
+                personRepository.delete(p);
+                deletePersonDirectoryQuietly(id);
+                afterCommit(() -> gallery.evict(id));
+                removed++;
+            }
+        }
+        if (removed > 0) {
+            audit.record("FACE_EXCLUSION_EMPTY_CLEANUP", "cleanup", "removed=" + removed, true);
+            log.info("Removed {} empty excluded person(s)", removed);
+        }
+        return removed;
     }
 
     @Transactional
@@ -242,18 +321,24 @@ public class FaceExclusionService {
 
     // ---- Matching (called by FaceEventProcessor) ------------------------------------------------
 
+    /** Best excluded person for a probe, with the score, so the caller can apply the margin rule. */
+    public record ExclusionMatch(Long personId, double score) {
+    }
+
     /**
-     * Best excluded person whose samples match the probe at or above the exclusion threshold, or
-     * empty when none does (or the gallery is empty). Pure in-memory: reuses the probe embedding the
-     * recognition step already computed, so no extra sidecar call is made.
+     * Best excluded person whose samples match the probe, with the cosine score, or empty when the
+     * gallery is empty or there is no probe. Does NOT apply the threshold or the margin — the caller
+     * ({@link FaceEventProcessor} via {@link ExclusionDecision}) decides, so a face that looks almost
+     * equally like an employee is sent to review instead of being dropped. Pure in-memory: reuses the
+     * probe embedding the recognition step already computed, so no extra sidecar call is made.
      */
-    public Optional<Long> matchExcluded(float[] probe) {
+    public Optional<ExclusionMatch> matchExcluded(float[] probe) {
         if (probe == null || probe.length == 0 || gallery.isEmpty()) {
             return Optional.empty();
         }
         return gallery.bestMatch(probe, settings.aggregationMode())
-                .filter(c -> c.score() >= settings.getExclusionThreshold())
-                .map(FaceMatcher.Candidate::employeeDbId); // here the id is the excluded person id
+                // here the candidate's "employee db id" slot carries the excluded person id
+                .map(c -> new ExclusionMatch(c.employeeDbId(), c.score()));
     }
 
     /** Total captured faces dropped as any excluded person today (authoritative, from the hit table). */
@@ -285,10 +370,63 @@ public class FaceExclusionService {
 
     // ---- Remove similar captures ----------------------------------------------------------------
 
+    // ---- Remove similar captures (background job) -----------------------------------------------
+
+    /** Live progress of the "remove similar captures" job. */
+    public record RemoveSimilarProgress(boolean running, Long personId, int total, int done, int removed,
+                                        boolean finished) {
+        static RemoveSimilarProgress idle() {
+            return new RemoveSimilarProgress(false, null, 0, 0, 0, false);
+        }
+    }
+
+    private final AtomicBoolean removeSimilarRunning = new AtomicBoolean(false);
+    private volatile Long rsPersonId;
+    private volatile int rsTotal;
+    private volatile int rsDone;
+    private volatile int rsRemoved;
+    private volatile boolean rsFinished;
+
+    public RemoveSimilarProgress removeSimilarProgress() {
+        if (!removeSimilarRunning.get() && rsPersonId == null) {
+            return RemoveSimilarProgress.idle();
+        }
+        return new RemoveSimilarProgress(removeSimilarRunning.get(), rsPersonId, rsTotal, rsDone, rsRemoved, rsFinished);
+    }
+
+    public boolean isRemoveSimilarRunning() {
+        return removeSimilarRunning.get();
+    }
+
+    /**
+     * Start "remove similar" in the background (so the exclude dialog returns at once). At most one
+     * job runs at a time; a second request while one is running is ignored. Poll {@link #removeSimilarProgress()}.
+     */
+    @org.springframework.scheduling.annotation.Async
+    public void removeSimilarCapturesAsync(Long personId, int days) {
+        if (!removeSimilarRunning.compareAndSet(false, true)) {
+            log.info("Remove-similar already running; ignoring the request for person #{}", personId);
+            return;
+        }
+        rsPersonId = personId;
+        rsTotal = 0;
+        rsDone = 0;
+        rsRemoved = 0;
+        rsFinished = false;
+        try {
+            removeSimilarCaptures(personId, days);
+        } catch (Exception e) {
+            log.warn("Remove-similar for person #{} failed: {}", personId, e.getMessage());
+        } finally {
+            rsFinished = true;
+            removeSimilarRunning.set(false);
+        }
+    }
+
     /**
      * Re-embed recent unknown captures and delete those that match this excluded person at or above
-     * the threshold. User-initiated, bounded by {@code remove-similar-max-scan}. Returns how many
-     * captures were removed.
+     * the threshold. User-initiated, bounded by {@code remove-similar-max-scan}. Each sidecar call is
+     * BULK (serialized, paused) so this never starves live recognition. Returns how many were removed.
      */
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public int removeSimilarCaptures(Long personId, int days) {
@@ -303,19 +441,24 @@ public class FaceExclusionService {
         LocalDateTime from = LocalDateTime.now().minusDays(lookback);
         List<CameraPhoto> candidates = cameraPhotoService.unknownSince(from, removeSimilarMaxScan);
         double threshold = settings.getExclusionThreshold();
+        rsTotal = candidates.size();
+        rsDone = 0;
+        rsRemoved = 0;
         int removed = 0;
         for (CameraPhoto photo : candidates) {
-            byte[] bytes = cameraPhotoService.readSnapshotBytes(photo.getId()).orElse(null);
-            if (bytes == null) {
-                continue;
-            }
-            float[] vector = embedProbe(bytes);
-            if (vector == null) {
-                continue;
-            }
-            if (FaceMatcher.maxSimilarity(vector, personSamples) >= threshold
-                    && cameraPhotoService.deleteUnknownPhoto(photo.getId())) {
-                removed++;
+            try {
+                // Reuse the capture's cached embedding when present; only embed (BULK) on a miss.
+                float[] vector = captureEmbeddingCache.probeVector(photo);
+                if (vector == null) {
+                    continue;
+                }
+                if (FaceMatcher.maxSimilarity(vector, personSamples) >= threshold
+                        && cameraPhotoService.deleteUnknownPhoto(photo.getId())) {
+                    removed++;
+                    rsRemoved = removed;
+                }
+            } finally {
+                rsDone++;
             }
         }
         if (removed > 0) {
@@ -325,22 +468,6 @@ public class FaceExclusionService {
         log.info("Exclusion cleanup for person #{}: removed {} of {} scanned capture(s) from the last {} day(s)",
                 personId, removed, candidates.size(), lookback);
         return removed;
-    }
-
-    /** Embed one image and apply the probe quality gate; null when no usable face. */
-    private float[] embedProbe(byte[] jpeg) {
-        try {
-            List<DetectedFace> faces = client.embed(jpeg);
-            DetectedFace face = FaceQuality.primaryFace(faces, settings.getProbeMinDetScore());
-            if (face == null) {
-                return null;
-            }
-            FaceQuality.Assessment quality = FaceQuality.assess(face, settings.probePolicy());
-            return quality.ok() ? EmbeddingCodec.normalize(face.embedding()) : null;
-        } catch (RuntimeException e) {
-            log.debug("Could not embed a capture during exclusion cleanup: {}", e.getMessage());
-            return null;
-        }
     }
 
     // ---- Helpers --------------------------------------------------------------------------------

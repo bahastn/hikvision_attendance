@@ -41,38 +41,82 @@ The FIRST run downloads the model pack (needs internet once); afterwards it runs
 See README.md.
 """
 
+import asyncio
 import base64
 import io
+import logging
 import os
+import threading
+import time
 from typing import Optional
 
 import numpy as np
 from fastapi import FastAPI, Request, HTTPException
+from fastapi.concurrency import run_in_threadpool
 from PIL import Image
 
 # insightface is imported lazily inside _get_model() so that `GET /health` and import
 # errors give a clear message instead of failing at module load.
+
+logger = logging.getLogger("insightface_sidecar")
 
 MODEL_NAME = os.environ.get("INSIGHTFACE_MODEL", "buffalo_l")
 # ctx_id = -1 -> CPU (onnxruntime). Set INSIGHTFACE_CTX_ID=0 to use the first GPU.
 CTX_ID = int(os.environ.get("INSIGHTFACE_CTX_ID", "-1"))
 # Detection size; larger = more accurate but slower.
 DET_SIZE = int(os.environ.get("INSIGHTFACE_DET_SIZE", "640"))
+# ONNX Runtime intra-op threads PER inference. The default lets ONNX use every core, so a
+# burst of embeds (a restart backfill, "remove similar") pins the whole machine. Cap it low;
+# 4 is plenty for one 640x640 detection + one 112x112 recognition on CPU.
+THREADS = max(1, int(os.environ.get("INSIGHTFACE_THREADS", "4")))
+# How many /embed calls may run inference at once. 1 keeps total CPU at ~THREADS cores and
+# keeps /health instant, which is what the Spring app's health probe needs.
+CONCURRENCY = max(1, int(os.environ.get("INSIGHTFACE_CONCURRENCY", "1")))
+# Only models we actually use: detection + recognition embedding + the 3D-68 landmark model
+# (which supplies the pose we report). genderage and landmark_2d_106 are dropped — they are
+# loaded and run by default but we never read gender, age or the 2D-106 landmarks. (Blur is
+# computed by us from the image, so it is unaffected.)
+ALLOWED_MODULES = ["detection", "recognition", "landmark_3d_68"]
 
-app = FastAPI(title="InsightFace Attendance Sidecar", version="1.1.0")
+app = FastAPI(title="InsightFace Attendance Sidecar", version="1.2.0")
 
 _model = None
+_model_lock = threading.Lock()
+# At most CONCURRENCY inferences at once; the rest await here, off the event loop.
+_inference_sema = asyncio.Semaphore(CONCURRENCY)
+# Wall-clock of the last model.get() call, surfaced on /health as a quick sanity figure.
+_last_inference_ms: Optional[float] = None
+
+
+def _session_options():
+    """ONNX SessionOptions that cap the per-inference thread count."""
+    import onnxruntime as ort
+
+    so = ort.SessionOptions()
+    so.intra_op_num_threads = THREADS
+    so.inter_op_num_threads = 1
+    return so
 
 
 def _get_model():
-    """Load the FaceAnalysis model once and cache it."""
+    """Load the FaceAnalysis model once and cache it (thread-safe)."""
     global _model
     if _model is None:
-        from insightface.app import FaceAnalysis
+        with _model_lock:
+            if _model is None:
+                from insightface.app import FaceAnalysis
 
-        model = FaceAnalysis(name=MODEL_NAME)
-        model.prepare(ctx_id=CTX_ID, det_size=(DET_SIZE, DET_SIZE))
-        _model = model
+                kwargs = {"allowed_modules": ALLOWED_MODULES, "sess_options": _session_options()}
+                if CTX_ID < 0:
+                    # Pin CPU so the thread cap above is the only thing deciding core usage.
+                    kwargs["providers"] = ["CPUExecutionProvider"]
+                model = FaceAnalysis(name=MODEL_NAME, **kwargs)
+                model.prepare(ctx_id=CTX_ID, det_size=(DET_SIZE, DET_SIZE))
+                _model = model
+                logger.info(
+                    "Loaded %s (modules=%s, intra_op_threads=%d, concurrency=%d)",
+                    MODEL_NAME, ALLOWED_MODULES, THREADS, CONCURRENCY,
+                )
     return _model
 
 
@@ -90,7 +134,13 @@ def _warm_up():
 
 @app.get("/health")
 def health():
-    return {"status": "ok", "model": MODEL_NAME}
+    return {
+        "status": "ok",
+        "model": MODEL_NAME,
+        "threads": THREADS,
+        "concurrency": CONCURRENCY,
+        "inference_ms": round(_last_inference_ms, 1) if _last_inference_ms is not None else None,
+    }
 
 
 def _read_image(raw: bytes) -> np.ndarray:
@@ -178,7 +228,15 @@ async def embed(request: Request):
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=503, detail=f"Model not available: {exc}")
 
-    faces = model.get(img)
+    # Serialize inference (CONCURRENCY permits) and run it in a worker thread so the event loop
+    # stays free to answer /health even while the CPU is busy with a bulk job.
+    global _last_inference_ms
+    async with _inference_sema:
+        t0 = time.perf_counter()
+        faces = await run_in_threadpool(model.get, img)
+        _last_inference_ms = (time.perf_counter() - t0) * 1000.0
+    logger.debug("embed: %d face(s) in %.0f ms", len(faces), _last_inference_ms)
+
     results = []
     for f in faces:
         emb = np.asarray(f.normed_embedding, dtype=np.float32)  # already L2-normalized

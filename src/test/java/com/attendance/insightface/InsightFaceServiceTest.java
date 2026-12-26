@@ -81,7 +81,7 @@ class InsightFaceServiceTest {
     @Test
     void highConfidenceReturnsCandidate() {
         when(client.isEnabled()).thenReturn(true);
-        when(client.embed(any())).thenReturn(List.of(probeFace(new float[]{1f, 0f}, 0.95)));
+        when(client.embed(any(), any())).thenReturn(List.of(probeFace(new float[]{1f, 0f}, 0.95)));
         when(gallery.snapshot()).thenReturn(singleSampleGallery(7L, new float[]{1f, 0f})); // cosine 1.0
         when(employeeRepository.findById(7L)).thenReturn(Optional.of(activeEmployee(7L, "E7")));
 
@@ -95,7 +95,7 @@ class InsightFaceServiceTest {
     @Test
     void midConfidenceIsUncertain() {
         when(client.isEnabled()).thenReturn(true);
-        when(client.embed(any())).thenReturn(List.of(probeFace(new float[]{1f, 0f}, 0.95)));
+        when(client.embed(any(), any())).thenReturn(List.of(probeFace(new float[]{1f, 0f}, 0.95)));
         // gallery vector [1, 1.732] -> cosine with [1,0] = 0.5 (between 0.4 and 0.6)
         when(gallery.snapshot()).thenReturn(singleSampleGallery(3L, new float[]{1f, 1.7320508f}));
         when(employeeRepository.findById(3L)).thenReturn(Optional.of(activeEmployee(3L, "E3")));
@@ -108,7 +108,7 @@ class InsightFaceServiceTest {
     @Test
     void lowConfidenceIsNoMatchButKeepsBestGuess() {
         when(client.isEnabled()).thenReturn(true);
-        when(client.embed(any())).thenReturn(List.of(probeFace(new float[]{1f, 0f}, 0.95)));
+        when(client.embed(any(), any())).thenReturn(List.of(probeFace(new float[]{1f, 0f}, 0.95)));
         when(gallery.snapshot()).thenReturn(singleSampleGallery(5L, new float[]{1f, 5f})); // cosine ~0.196
         when(employeeRepository.findById(5L)).thenReturn(Optional.of(activeEmployee(5L, "E5")));
 
@@ -123,7 +123,7 @@ class InsightFaceServiceTest {
     @Test
     void lowConfidenceBestGuessOmitsInactiveEmployee() {
         when(client.isEnabled()).thenReturn(true);
-        when(client.embed(any())).thenReturn(List.of(probeFace(new float[]{1f, 0f}, 0.95)));
+        when(client.embed(any(), any())).thenReturn(List.of(probeFace(new float[]{1f, 0f}, 0.95)));
         when(gallery.snapshot()).thenReturn(singleSampleGallery(5L, new float[]{1f, 5f}));
         when(employeeRepository.findById(5L)).thenReturn(Optional.empty()); // deactivated / removed
 
@@ -135,7 +135,7 @@ class InsightFaceServiceTest {
     @Test
     void lowDetectionScoreIsRejectedBeforeMatching() {
         when(client.isEnabled()).thenReturn(true);
-        when(client.embed(any())).thenReturn(List.of(probeFace(new float[]{1f, 0f}, 0.30))); // < 0.50
+        when(client.embed(any(), any())).thenReturn(List.of(probeFace(new float[]{1f, 0f}, 0.30))); // < 0.50
 
         InsightFaceService.RecognitionResult result = service.recognize(new byte[]{9});
         assertEquals(FaceMatcher.Band.NO_MATCH, result.band());
@@ -145,7 +145,7 @@ class InsightFaceServiceTest {
     @Test
     void noFaceFoundIsNoMatch() {
         when(client.isEnabled()).thenReturn(true);
-        when(client.embed(any())).thenReturn(List.of());
+        when(client.embed(any(), any())).thenReturn(List.of());
 
         InsightFaceService.RecognitionResult result = service.recognize(new byte[]{9});
         assertEquals(FaceMatcher.Band.NO_MATCH, result.band());
