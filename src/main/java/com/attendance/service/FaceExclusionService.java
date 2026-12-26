@@ -242,18 +242,24 @@ public class FaceExclusionService {
 
     // ---- Matching (called by FaceEventProcessor) ------------------------------------------------
 
+    /** Best excluded person for a probe, with the score, so the caller can apply the margin rule. */
+    public record ExclusionMatch(Long personId, double score) {
+    }
+
     /**
-     * Best excluded person whose samples match the probe at or above the exclusion threshold, or
-     * empty when none does (or the gallery is empty). Pure in-memory: reuses the probe embedding the
-     * recognition step already computed, so no extra sidecar call is made.
+     * Best excluded person whose samples match the probe, with the cosine score, or empty when the
+     * gallery is empty or there is no probe. Does NOT apply the threshold or the margin — the caller
+     * ({@link FaceEventProcessor} via {@link ExclusionDecision}) decides, so a face that looks almost
+     * equally like an employee is sent to review instead of being dropped. Pure in-memory: reuses the
+     * probe embedding the recognition step already computed, so no extra sidecar call is made.
      */
-    public Optional<Long> matchExcluded(float[] probe) {
+    public Optional<ExclusionMatch> matchExcluded(float[] probe) {
         if (probe == null || probe.length == 0 || gallery.isEmpty()) {
             return Optional.empty();
         }
         return gallery.bestMatch(probe, settings.aggregationMode())
-                .filter(c -> c.score() >= settings.getExclusionThreshold())
-                .map(FaceMatcher.Candidate::employeeDbId); // here the id is the excluded person id
+                // here the candidate's "employee db id" slot carries the excluded person id
+                .map(c -> new ExclusionMatch(c.employeeDbId(), c.score()));
     }
 
     /** Total captured faces dropped as any excluded person today (authoritative, from the hit table). */

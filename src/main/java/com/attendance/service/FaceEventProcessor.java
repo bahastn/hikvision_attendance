@@ -54,6 +54,7 @@ public class FaceEventProcessor {
     private final RecognitionSettingsService recognitionSettings;
     private final FaceExclusionService faceExclusionService;
     private final RecognitionCounters recognitionCounters;
+    private final com.attendance.service.insightface.InsightFaceSettings insightFaceSettings;
 
     @Value("${attendance.face-storage-dir:faces}")
     private String faceStorageDir;
@@ -257,13 +258,19 @@ public class FaceEventProcessor {
             // Neither the camera nor InsightFace placed this face at the high threshold: before
             // creating any capture or review item, check the exclusion library — a guard working
             // under the cameras is dropped here. Reuses the embedding recognize() already computed
-            // (no second sidecar call); only possible when a usable face was found.
+            // (no second sidecar call); only possible when a usable face was found. The face is only
+            // dropped when the excluded-person score clears the threshold AND beats the best employee
+            // score by the margin; otherwise it keeps the normal review/unknown flow.
             if (result.probe() != null) {
-                Optional<Long> excluded = faceExclusionService.matchExcluded(result.probe());
-                if (excluded.isPresent()) {
-                    faceExclusionService.recordHit(excluded.get());
-                    log.debug("Face on {} dropped by the exclusion library (person #{})",
-                            camera.getIpAddress(), excluded.get());
+                Optional<FaceExclusionService.ExclusionMatch> excluded =
+                        faceExclusionService.matchExcluded(result.probe());
+                if (excluded.isPresent() && ExclusionDecision.shouldExclude(
+                        excluded.get().score(), result.score(),
+                        insightFaceSettings.getExclusionThreshold(), insightFaceSettings.getMinMargin())) {
+                    faceExclusionService.recordHit(excluded.get().personId());
+                    log.debug("Face on {} dropped by the exclusion library (person #{}, score {} vs employee {})",
+                            camera.getIpAddress(), excluded.get().personId(),
+                            String.format("%.3f", excluded.get().score()), String.format("%.3f", result.score()));
                     return Outcome.of(ACTION_EXCLUDED);
                 }
             }
