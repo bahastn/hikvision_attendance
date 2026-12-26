@@ -12,7 +12,7 @@
     </parent>
     <groupId>com.attendance</groupId>
     <artifactId>hikvision-attendance</artifactId>
-    <version>1.0.4</version>
+    <version>1.0.5</version>
     <name>Hikvision Attendance Admin</name>
     <description>Attendance Management System with Hikvision Camera Integration</description>
     <properties>

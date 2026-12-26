@@ -33,7 +33,10 @@ import java.util.Optional;
 public class InsightFaceClient {
 
     private final ObjectMapper json = new ObjectMapper();
+    // Force HTTP/1.1: the default (HTTP/2) sends an h2c upgrade header that uvicorn rejects and logs
+    // as "Unsupported upgrade request" on every call. The sidecar only speaks HTTP/1.1 anyway.
     private final HttpClient httpClient = HttpClient.newBuilder()
+            .version(HttpClient.Version.HTTP_1_1)
             .connectTimeout(Duration.ofSeconds(3))
             .build();
 
