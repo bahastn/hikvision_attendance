@@ -10,9 +10,11 @@ import org.springframework.data.jpa.domain.Specification;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -32,6 +34,12 @@ public interface CameraPhotoRepository extends JpaRepository<CameraPhoto, Long>,
     Optional<CameraPhoto> findByIdForUpdate(@Param("id") Long id);
 
     long countByKnown(boolean known);
+
+    /** Cache a capture's probe embedding (its own short transaction; no long-held connection). */
+    @Transactional
+    @Modifying
+    @Query("update CameraPhoto p set p.embedding = :embedding, p.embeddingModel = :model where p.id = :id")
+    void updateEmbedding(@Param("id") Long id, @Param("embedding") byte[] embedding, @Param("model") String model);
 
     /** True when a photo with this kind of source key exists for the camera in the time range. */
     boolean existsByCameraIdAndCaptureTimeBetweenAndSourceKeyStartingWith(Long cameraId, LocalDateTime from,

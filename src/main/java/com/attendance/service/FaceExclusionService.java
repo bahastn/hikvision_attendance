@@ -63,6 +63,7 @@ public class FaceExclusionService {
     private final InsightFaceClient client;
     private final InsightFaceSettings settings;
     private final CameraPhotoService cameraPhotoService;
+    private final CaptureEmbeddingCache captureEmbeddingCache;
     private final SecurityAuditService audit;
 
     @Value("${attendance.face-storage-dir:faces}")
@@ -446,11 +447,8 @@ public class FaceExclusionService {
         int removed = 0;
         for (CameraPhoto photo : candidates) {
             try {
-                byte[] bytes = cameraPhotoService.readSnapshotBytes(photo.getId()).orElse(null);
-                if (bytes == null) {
-                    continue;
-                }
-                float[] vector = embedProbe(bytes);
+                // Reuse the capture's cached embedding when present; only embed (BULK) on a miss.
+                float[] vector = captureEmbeddingCache.probeVector(photo);
                 if (vector == null) {
                     continue;
                 }
@@ -470,23 +468,6 @@ public class FaceExclusionService {
         log.info("Exclusion cleanup for person #{}: removed {} of {} scanned capture(s) from the last {} day(s)",
                 personId, removed, candidates.size(), lookback);
         return removed;
-    }
-
-    /** Embed one image and apply the probe quality gate; null when no usable face. */
-    private float[] embedProbe(byte[] jpeg) {
-        try {
-            List<DetectedFace> faces = client.embed(jpeg,
-                    com.attendance.service.insightface.InsightFaceClient.Priority.BULK);
-            DetectedFace face = FaceQuality.primaryFace(faces, settings.getProbeMinDetScore());
-            if (face == null) {
-                return null;
-            }
-            FaceQuality.Assessment quality = FaceQuality.assess(face, settings.probePolicy());
-            return quality.ok() ? EmbeddingCodec.normalize(face.embedding()) : null;
-        } catch (RuntimeException e) {
-            log.debug("Could not embed a capture during exclusion cleanup: {}", e.getMessage());
-            return null;
-        }
     }
 
     // ---- Helpers --------------------------------------------------------------------------------

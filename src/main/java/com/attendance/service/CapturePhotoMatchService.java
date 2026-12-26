@@ -30,6 +30,7 @@ public class CapturePhotoMatchService {
     private final CameraPhotoService cameraPhotoService;
     private final FaceSampleService faceSampleService;
     private final InsightFaceService insightFaceService;
+    private final CaptureEmbeddingCache captureEmbeddingCache;
     private final EmployeeRepository employeeRepository;
 
     /** Cap on how many archived photos "find other captures" re-embeds in one request. */
@@ -91,11 +92,8 @@ public class CapturePhotoMatchService {
         List<CameraPhoto> candidates = cameraPhotoService.unknownSince(from, findOthersMaxScan);
         List<CaptureMatchDTO> matches = new ArrayList<>();
         for (CameraPhoto photo : candidates) {
-            byte[] bytes = cameraPhotoService.readSnapshotBytes(photo.getId()).orElse(null);
-            if (bytes == null) {
-                continue;
-            }
-            float[] vector = insightFaceService.probeVectorBulk(bytes);
+            // Reuse the capture's cached embedding when present; only embed (BULK) on a miss.
+            float[] vector = captureEmbeddingCache.probeVector(photo);
             if (vector == null) {
                 continue;
             }

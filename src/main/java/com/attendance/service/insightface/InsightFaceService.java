@@ -238,6 +238,15 @@ public class InsightFaceService {
         return retry.unusablePicture() ? first : retry;
     }
 
+    /** Rank an already-computed probe embedding against the gallery (no sidecar call). For callers
+     *  that hold a cached capture embedding and want the full recognition result. */
+    public RecognitionResult matchProbe(float[] probe) {
+        if (!isEnabled() || probe == null || probe.length == 0) {
+            return RecognitionResult.noMatch("DISABLED", null, probe);
+        }
+        return match(probe, null);
+    }
+
     /** Rank a probe embedding against the gallery and decide the band (with the margin rule). */
     RecognitionResult match(float[] probe, DetectedFace face) {
         Map<Long, List<FaceMatcher.Sample>> snapshot = gallery.snapshot();

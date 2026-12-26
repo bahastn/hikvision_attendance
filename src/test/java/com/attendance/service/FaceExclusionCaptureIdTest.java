@@ -34,10 +34,12 @@ class FaceExclusionCaptureIdTest {
         InsightFaceClient client = mock(InsightFaceClient.class);
         InsightFaceSettings settings = mock(InsightFaceSettings.class);
         CameraPhotoService cameraPhotoService = mock(CameraPhotoService.class);
+        CaptureEmbeddingCache captureEmbeddingCache = mock(CaptureEmbeddingCache.class);
         SecurityAuditService audit = mock(SecurityAuditService.class);
 
         FaceExclusionService service = new FaceExclusionService(
-                persons, samples, hits, gallery, client, settings, cameraPhotoService, audit);
+                persons, samples, hits, gallery, client, settings, cameraPhotoService,
+                captureEmbeddingCache, audit);
 
         long archiveId = 4242L;
         when(cameraPhotoService.readSnapshotBytes(archiveId)).thenReturn(Optional.empty());
