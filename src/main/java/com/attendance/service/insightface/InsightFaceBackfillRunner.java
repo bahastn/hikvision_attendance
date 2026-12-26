@@ -23,7 +23,7 @@ public class InsightFaceBackfillRunner implements ApplicationRunner {
     private final FaceSampleService sampleService;
     private final InsightFaceGallery gallery;
 
-    @Value("${insightface.backfill-on-startup:false}")
+    @Value("${insightface.backfill-on-startup:true}")
     private boolean backfillOnStartup;
 
     @Override

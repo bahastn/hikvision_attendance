@@ -1509,9 +1509,81 @@ class AttendanceApp {
                 <span>${this.translate('calibration.learnReviews', 'Learn from reviews')}: <b>${c.learnFromReviews ? yes : no}</b></span>
                 <span>${this.translate('calibration.autoLearn', 'Auto-learn')}: <b>${c.autoLearn ? yes : no}</b></span>
                 <span>${this.translate('calibration.verify', 'Check camera matches')}: <b>${c.verifyCameraMatches ? yes : no}</b></span>`;
+            this.setupRebuildButton();
         } catch (e) {
             card.style.display = 'none';
         }
+    }
+
+    /** Show and wire the "Rebuild InsightFace photos" button (FACE_RECOGNITION MODIFY), once. */
+    setupRebuildButton() {
+        const btn = document.getElementById('btn-rebuild-photos');
+        if (!btn || !this.can || !this.can('FACE_RECOGNITION', 'MODIFY')) return;
+        btn.style.display = '';
+        if (!btn.dataset.wired) {
+            btn.dataset.wired = '1';
+            btn.addEventListener('click', () => this.rebuildInsightFacePhotos());
+        }
+        this.pollRebuildStatus(); // reflect a run already in progress (e.g. the startup backfill)
+    }
+
+    /** Start the rebuild and poll its progress/summary. */
+    async rebuildInsightFacePhotos() {
+        const btn = document.getElementById('btn-rebuild-photos');
+        try {
+            const resp = await this.ajaxPost('/api/insightface/backfill', {});
+            if (!resp.success) {
+                this.showToast(resp.message || 'Could not start the rebuild', 'error');
+                return;
+            }
+            if (btn) btn.disabled = true;
+            this.renderRebuildStatus(resp.data);
+            this.pollRebuildStatus();
+        } catch (e) {
+            this.showToast('Could not start the rebuild: ' + e.message, 'error');
+        }
+    }
+
+    pollRebuildStatus() {
+        if (this._rebuildTimer) clearTimeout(this._rebuildTimer);
+        const tick = async () => {
+            let p = null;
+            try {
+                const resp = await this.ajaxGet('/api/insightface/backfill/status');
+                p = resp.success ? resp.data : null;
+            } catch (e) { /* ignore */ }
+            this.renderRebuildStatus(p);
+            if (p && p.running) {
+                this._rebuildTimer = setTimeout(tick, 1500);
+            } else {
+                const btn = document.getElementById('btn-rebuild-photos');
+                if (btn) btn.disabled = false;
+                if (p) this.loadInsightFaceStatus(); // refresh the Employees/Photos counters
+            }
+        };
+        tick();
+    }
+
+    renderRebuildStatus(p) {
+        const box = document.getElementById('rebuild-status');
+        if (!box) return;
+        if (!p || (!p.running && !p.summary)) { box.style.display = 'none'; return; }
+        box.style.display = '';
+        const t = (k, f) => this.translate(k, f);
+        if (p.running) {
+            box.innerHTML = `<i class="fas fa-spinner fa-spin"></i> ${t('calibration.rebuilding', 'Rebuilding photos')} ${p.done || 0}/${p.total || 0}`;
+            return;
+        }
+        const s = p.summary;
+        const names = (list) => (list && list.length) ? ' — ' + this.escapeHtml(list.slice(0, 20).join(', ')) : '';
+        let html = `<div><i class="fas fa-check" style="color:var(--hk-success)"></i> `
+            + `${t('calibration.rebuildDone', 'Rebuild finished')}: `
+            + `<b>${s.built}</b> ${t('calibration.rebuiltBuilt', 'built')}, `
+            + `<b>${s.alreadyHad}</b> ${t('calibration.rebuiltHad', 'already had a photo')}</div>`;
+        if (s.noPhoto) html += `<div style="color:var(--hk-text-muted)">${t('calibration.rebuiltNoPhoto', 'No photo anywhere')}: <b>${s.noPhoto}</b>${names(s.noPhotoNames)}</div>`;
+        if (s.noFace) html += `<div style="color:var(--hk-text-muted)">${t('calibration.rebuiltNoFace', 'No face found')}: <b>${s.noFace}</b>${names(s.noFaceNames)}</div>`;
+        if (s.failed) html += `<div style="color:var(--hk-danger)">${t('calibration.rebuiltFailed', 'Failed')}: <b>${s.failed}</b>${names(s.failedNames)}</div>`;
+        box.innerHTML = html;
     }
 
     async runCalibration() {

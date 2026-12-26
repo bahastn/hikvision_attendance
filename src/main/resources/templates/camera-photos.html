@@ -359,12 +359,18 @@
             <span class="card-title">
                 <i class="fas fa-chart-column icon-spacing"></i><span th:text="#{calibration.title}">Recognition accuracy (InsightFace)</span>
             </span>
-            <button class="btn btn-secondary" id="btn-run-calibration" type="button">
-                <i class="fas fa-flask"></i> <span th:text="#{calibration.run}">Analyse thresholds</span>
-            </button>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <button class="btn btn-secondary" id="btn-rebuild-photos" type="button" style="display:none;">
+                    <i class="fas fa-images"></i> <span th:text="#{calibration.rebuild}">Rebuild InsightFace photos</span>
+                </button>
+                <button class="btn btn-secondary" id="btn-run-calibration" type="button">
+                    <i class="fas fa-flask"></i> <span th:text="#{calibration.run}">Analyse thresholds</span>
+                </button>
+            </div>
         </div>
         <div class="card-body">
             <div id="insightface-status" class="calibration-status"></div>
+            <div id="rebuild-status" style="font-size:13px;margin:8px 0;display:none;"></div>
             <p style="color:var(--hk-text-muted);font-size:13px;margin:10px 0;" th:text="#{calibration.hint}">Measures how similar photos of the same person are, compared with photos of different people, and recommends thresholds.</p>
             <div id="calibration-result"></div>
         </div>
