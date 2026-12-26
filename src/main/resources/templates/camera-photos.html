@@ -569,6 +569,7 @@
                             </div>
                         </div>
                     </div>
+                    <div class="alert alert-danger" id="cx-exclude-error" style="display:none;margin-top:12px;"></div>
                 </div>
                 <div class="modal-footer">
                     <button type="button" class="btn btn-secondary" id="cx-exclude-cancel" th:text="#{employees.form.cancel}">Cancel</button>
@@ -714,7 +715,23 @@
         exCreateTitle: /*[[#{faceExclusion.createTitle}]]*/ 'New excluded person',
         exEditTitle: /*[[#{faceExclusion.editTitle}]]*/ 'Edit person',
         exLoadFailed: /*[[#{faceExclusion.loadFailed}]]*/ 'Could not load the exclusion list',
-        exDeleted: /*[[#{faceExclusion.deleted}]]*/ 'Removed from the exclusion list'
+        exDeleted: /*[[#{faceExclusion.deleted}]]*/ 'Removed from the exclusion list',
+
+        xcode_NO_FACE: /*[[#{faceExclusion.code.NO_FACE}]]*/ 'No face found in the photo',
+        xcode_MULTIPLE_FACES: /*[[#{faceExclusion.code.MULTIPLE_FACES}]]*/ 'More than one face in the photo',
+        xcode_FACE_TOO_SMALL: /*[[#{faceExclusion.code.FACE_TOO_SMALL}]]*/ 'Face too small in the photo',
+        xcode_TURNED_AWAY: /*[[#{faceExclusion.code.TURNED_AWAY}]]*/ 'Head turned too far',
+        xcode_TILTED: /*[[#{faceExclusion.code.TILTED}]]*/ 'Head tilted too far',
+        xcode_BLURRY: /*[[#{faceExclusion.code.BLURRY}]]*/ 'Photo too blurry',
+        xcode_LOW_DETECTION: /*[[#{faceExclusion.code.LOW_DETECTION}]]*/ 'Face not clear enough',
+        xcode_DUPLICATE: /*[[#{faceExclusion.code.DUPLICATE}]]*/ 'Almost identical to an existing photo',
+        xcode_LIMIT_REACHED: /*[[#{faceExclusion.code.LIMIT_REACHED}]]*/ 'Photo limit reached — delete one first',
+        xcode_NO_IMAGE: /*[[#{faceExclusion.code.NO_IMAGE}]]*/ 'The photo is missing on the server',
+        xcode_SERVICE_UNAVAILABLE: /*[[#{faceExclusion.code.SERVICE_UNAVAILABLE}]]*/ 'The InsightFace service is not reachable',
+        xcode_DISABLED: /*[[#{faceExclusion.code.DISABLED}]]*/ 'InsightFace is turned off',
+        xcode_INVALID_IMAGE: /*[[#{faceExclusion.code.INVALID_IMAGE}]]*/ 'The photo could not be read',
+        xcode_STORAGE_ERROR: /*[[#{faceExclusion.code.STORAGE_ERROR}]]*/ 'Could not save the photo',
+        xcode_ERROR: /*[[#{faceExclusion.code.ERROR}]]*/ 'Something went wrong'
     };
 </script>
 <script>
@@ -1363,6 +1380,7 @@
             $('cx-exclude-note').value = '';
             $('cx-exclude-remove').checked = false;
             $('cx-exclude-remove-days').textContent = ' ' + fmt(T.removeDays, state.removeSimilarDays);
+            setExcludeError('');
             await populateExcludePersons();
             toggleExcludeNew();
             $('cx-exclude-modal').classList.add('active');
@@ -1393,12 +1411,18 @@
             const btn = $('cx-exclude-save');
             state.excludeSaving = true;
             btn.disabled = true;
+            setExcludeError('');
             try {
                 const res = await getJson('/api/face-exclusions/from-capture/' + state.excludeId, {
                     method: 'POST',
                     headers: { 'Accept': 'application/json', 'Content-Type': 'application/x-www-form-urlencoded' },
                     body: params.toString()
                 });
+                if (res && res.accepted === false) {
+                    // Keep the dialog open and show the reason (localized) so the user can fix it.
+                    setExcludeError(exclusionReason(res.code, res.message));
+                    return;
+                }
                 const removed = (res && res.removedCount) || 0;
                 toast(removed > 0 ? fmt(T.exAddedRemoved, removed) : T.exAdded, 'success');
                 closeExclude();
@@ -1407,11 +1431,23 @@
                 loadPhotos(state.page);
                 loadCounters();
             } catch (err) {
-                toast(T.exAddFailed + ': ' + err.message, 'error');
+                setExcludeError(T.exAddFailed + ': ' + err.message);
             } finally {
                 state.excludeSaving = false;
                 btn.disabled = false;
             }
+        }
+
+        /** Localized rejection text for an exclusion code, with the server's detail appended. */
+        function exclusionReason(code, detail) {
+            const label = T['xcode_' + code] || T.exAddFailed;
+            return detail && String(detail).trim() ? label + ' — ' + detail : label;
+        }
+        function setExcludeError(message) {
+            const box = $('cx-exclude-error');
+            if (!box) return;
+            box.textContent = message || '';
+            box.style.display = message ? '' : 'none';
         }
 
         // ---------- excluded-people panel ----------
@@ -1489,8 +1525,14 @@
                     form.append('file', f);
                     try {
                         const resp = await app.ajaxUpload('/api/face-exclusions/persons/' + personId + '/samples', form);
-                        if (resp && resp.success) { added++; }
-                        else { rejected++; if (resp && resp.message) toast(resp.message, 'info'); }
+                        const body = resp && resp.data;
+                        if (resp && resp.success && body && body.accepted) {
+                            added++;
+                        } else {
+                            rejected++;
+                            const reason = body ? exclusionReason(body.code, body.message) : (resp && resp.message);
+                            if (reason) toast(reason, 'info');
+                        }
                     } catch (e) { rejected++; }
                 }
                 toast(fmt(T.exUploadResult, added, rejected), added ? 'success' : 'info');

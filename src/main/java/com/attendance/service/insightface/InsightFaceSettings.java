@@ -167,6 +167,23 @@ public class InsightFaceSettings {
     @Value("${insightface.exclusion.remove-similar-days:7}")
     private int exclusionRemoveSimilarDays;
 
+    // Quality rules for a camera capture added to the exclusion list (crops are smaller/less frontal
+    // than uploads, so these mirror the lenient probe policy rather than the strict sample policy).
+    @Value("${insightface.exclusion.capture.min-det-score:0.50}")
+    private double exclusionCaptureMinDetScore;
+
+    @Value("${insightface.exclusion.capture.min-face-size:48}")
+    private double exclusionCaptureMinFaceSize;
+
+    @Value("${insightface.exclusion.capture.max-yaw:50}")
+    private double exclusionCaptureMaxYaw;
+
+    @Value("${insightface.exclusion.capture.max-pitch:40}")
+    private double exclusionCaptureMaxPitch;
+
+    @Value("${insightface.exclusion.capture.min-blur:0.4}")
+    private double exclusionCaptureMinBlur;
+
     // ---- Calibration (phase 4) ------------------------------------------------------------------
 
     /** Target false-accept rate used to recommend the high threshold (e.g. 0.001 = 0.1%). */
@@ -211,6 +228,12 @@ public class InsightFaceSettings {
 
     public FaceQuality.Policy learnPolicy() {
         return new FaceQuality.Policy(learnMinDetScore, learnMinFaceSize, learnMaxYaw, learnMaxPitch, learnMinBlur);
+    }
+
+    /** Lenient rules for a camera capture being added to the exclusion list (and "remove similar"). */
+    public FaceQuality.Policy exclusionCapturePolicy() {
+        return new FaceQuality.Policy(exclusionCaptureMinDetScore, exclusionCaptureMinFaceSize,
+                exclusionCaptureMaxYaw, exclusionCaptureMaxPitch, exclusionCaptureMinBlur);
     }
 
     public boolean verifyWeakGoesToReview() {
