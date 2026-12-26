@@ -16,5 +16,8 @@ if [ -f ".venv/bin/activate" ]; then
 fi
 
 export INSIGHTFACE_MODEL="${INSIGHTFACE_MODEL:-buffalo_l}"
+# CPU budget (see app.py): cores per inference, and how many inferences at once.
+export INSIGHTFACE_THREADS="${INSIGHTFACE_THREADS:-4}"
+export INSIGHTFACE_CONCURRENCY="${INSIGHTFACE_CONCURRENCY:-1}"
 
 exec uvicorn app:app --host 127.0.0.1 --port 8099
