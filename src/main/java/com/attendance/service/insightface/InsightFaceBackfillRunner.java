@@ -26,6 +26,11 @@ public class InsightFaceBackfillRunner implements ApplicationRunner {
     @Value("${insightface.backfill-on-startup:true}")
     private boolean backfillOnStartup;
 
+    /** Wait this long after boot before starting the backfill, so it never competes with the surge
+     * of camera events right after a restart (and the CPU stays free for live recognition). */
+    @Value("${insightface.backfill-startup-delay-ms:120000}")
+    private long backfillStartupDelayMs;
+
     @Override
     public void run(ApplicationArguments args) {
         if (!insightFaceService.isEnabled()) {
@@ -42,7 +47,20 @@ public class InsightFaceBackfillRunner implements ApplicationRunner {
         if (!backfillOnStartup) {
             return;
         }
-        log.info("InsightFace backfill-on-startup enabled; generating missing embeddings in background");
-        backfillService.backfillAsync();
+        // Do NOT block startup: wait on a daemon thread, then kick off the (BULK-priority) backfill.
+        long delay = Math.max(0, backfillStartupDelayMs);
+        log.info("InsightFace backfill-on-startup enabled; starting in {}s (background)", delay / 1000);
+        Thread t = new Thread(() -> {
+            try {
+                if (delay > 0) {
+                    Thread.sleep(delay);
+                }
+                backfillService.backfillAsync();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }, "insightface-backfill-startup");
+        t.setDaemon(true);
+        t.start();
     }
 }

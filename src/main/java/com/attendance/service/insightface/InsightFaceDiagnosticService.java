@@ -125,7 +125,7 @@ public class InsightFaceDiagnosticService {
                 }
                 InsightFaceService.RecognitionResult r;
                 try {
-                    r = insightFaceService.recognize(bytes.get());
+                    r = insightFaceService.recognizeBulk(bytes.get());
                 } catch (RuntimeException e) {
                     unreadable++;
                     continue;

@@ -705,6 +705,7 @@
         removeDays: /*[[#{faceExclusion.removeSimilarDays}]]*/ 'from the last {0} days',
         exAdded: /*[[#{faceExclusion.added}]]*/ 'Added to the exclusion list',
         exAddedRemoved: /*[[#{faceExclusion.addedRemoved}]]*/ 'Added to the exclusion list. {0} similar captures removed.',
+        exRemoving: /*[[#{faceExclusion.removing}]]*/ 'Removing similar captures… {0}/{1} scanned, {2} removed',
         exAddFailed: /*[[#{faceExclusion.addFailed}]]*/ 'Could not add to the exclusion list',
         exLabelRequired: /*[[#{faceExclusion.labelRequired}]]*/ 'Enter a label for the new person',
         exEmpty: /*[[#{faceExclusion.empty}]]*/ 'No one is on the exclusion list yet.',
@@ -1429,19 +1430,44 @@
                     setExcludeError(exclusionReason(res.code, res.message));
                     return;
                 }
-                const removed = (res && res.removedCount) || 0;
-                toast(removed > 0 ? fmt(T.exAddedRemoved, removed) : T.exAdded, 'success');
+                toast(T.exAdded, 'success');
                 closeExclude();
                 closePhoto();
                 state.excludedPersons = null;
                 loadPhotos(state.page);
                 loadCounters();
+                // "Remove similar" now runs in the background: follow its progress and report the count.
+                if (res && res.removeSimilarStarted) {
+                    pollRemoveSimilar();
+                }
             } catch (err) {
                 setExcludeError(T.exAddFailed + ': ' + err.message);
             } finally {
                 state.excludeSaving = false;
                 btn.disabled = false;
             }
+        }
+
+        /** Poll the background "remove similar" job and toast its progress, then the final count. */
+        function pollRemoveSimilar() {
+            if (state.removeSimilarTimer) clearTimeout(state.removeSimilarTimer);
+            const tick = async () => {
+                let p = null;
+                try {
+                    const resp = await getJson('/api/face-exclusions/remove-similar/status');
+                    p = resp;
+                } catch (e) { return; }
+                if (p && p.running) {
+                    toast(fmt(T.exRemoving, p.done || 0, p.total || 0, p.removed || 0), 'info');
+                    state.removeSimilarTimer = setTimeout(tick, 2000);
+                } else if (p && p.finished) {
+                    toast(fmt(T.exAddedRemoved, p.removed || 0), 'success');
+                    state.excludedPersons = null;
+                    loadPhotos(state.page);
+                    loadCounters();
+                }
+            };
+            state.removeSimilarTimer = setTimeout(tick, 1500);
         }
 
         /** Localized rejection text for an exclusion code, with the server's detail appended. */

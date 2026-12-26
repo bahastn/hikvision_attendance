@@ -95,7 +95,7 @@ public class CapturePhotoMatchService {
             if (bytes == null) {
                 continue;
             }
-            float[] vector = insightFaceService.probeVector(bytes);
+            float[] vector = insightFaceService.probeVectorBulk(bytes);
             if (vector == null) {
                 continue;
             }

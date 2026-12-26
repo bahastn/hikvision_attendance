@@ -348,7 +348,8 @@ public class FaceSampleService {
         if (!isEnabled() || employee == null || employee.getId() == null || jpeg == null || jpeg.length == 0) {
             return false;
         }
-        List<DetectedFace> faces = client.embed(jpeg);
+        // Enrollment/backfill, not a live camera event: run as BULK so a mass backfill yields CPU.
+        List<DetectedFace> faces = client.embed(jpeg, InsightFaceClient.Priority.BULK);
         DetectedFace face = FaceQuality.primaryFace(faces, settings.getSampleMinDetScore());
         if (face == null) {
             log.info("InsightFace found no face in the enrolled photo of employee {}", employee.getEmployeeId());

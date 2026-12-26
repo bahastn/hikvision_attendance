@@ -84,10 +84,19 @@ public class InsightFaceService {
      * scores are unreliable) → rank employees by their samples → decide with the margin rule.
      */
     public RecognitionResult recognize(byte[] jpeg) {
+        return recognize(jpeg, InsightFaceClient.Priority.LIVE);
+    }
+
+    /** Recognize a capture as a BULK call (diagnostics and other batch scans). */
+    public RecognitionResult recognizeBulk(byte[] jpeg) {
+        return recognize(jpeg, InsightFaceClient.Priority.BULK);
+    }
+
+    private RecognitionResult recognize(byte[] jpeg, InsightFaceClient.Priority priority) {
         if (!isEnabled() || jpeg == null || jpeg.length == 0) {
             return RecognitionResult.noMatch("DISABLED", null, null);
         }
-        Probe probe = probe(jpeg);
+        Probe probe = probe(jpeg, priority);
         if (!probe.usable()) {
             return RecognitionResult.noMatch(probe.reason(), probe.face(), null);
         }
@@ -103,10 +112,14 @@ public class InsightFaceService {
 
     /** Detect the main face in a picture and apply the probe quality gate. */
     Probe probe(byte[] jpeg) {
+        return probe(jpeg, InsightFaceClient.Priority.LIVE);
+    }
+
+    Probe probe(byte[] jpeg, InsightFaceClient.Priority priority) {
         if (jpeg == null || jpeg.length == 0) {
             return new Probe(null, null, "NO_FACE", jpeg);
         }
-        List<DetectedFace> faces = client.embed(jpeg);
+        List<DetectedFace> faces = client.embed(jpeg, priority);
         DetectedFace face = FaceQuality.primaryFace(faces, settings.getProbeMinDetScore());
         if (face == null) {
             return new Probe(null, null, "NO_FACE", jpeg);
@@ -282,6 +295,14 @@ public class InsightFaceService {
             return null;
         }
         return probe(jpeg).vector();
+    }
+
+    /** As {@link #probeVector} but marks the sidecar call BULK (for batch scans). */
+    public float[] probeVectorBulk(byte[] jpeg) {
+        if (!isEnabled()) {
+            return null;
+        }
+        return probe(jpeg, InsightFaceClient.Priority.BULK).vector();
     }
 
     public boolean verifyWeakGoesToReview() {

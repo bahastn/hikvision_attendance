@@ -128,6 +128,11 @@ public class InsightFaceBackfillService {
                 log.debug("Backfill failed for employee {}: {}", employee.getEmployeeId(), e.getMessage());
             } finally {
                 progressDone++;
+                if (progressDone % 50 == 0) {
+                    log.info("InsightFace backfill progress: {}/{} ({} built, {} already had, {} no photo, "
+                                    + "{} no face, {} failed)",
+                            progressDone, progressTotal, built, alreadyHad, noPhoto, noFace, failed);
+                }
             }
         }
 

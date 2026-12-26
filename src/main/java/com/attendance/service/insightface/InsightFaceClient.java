@@ -15,6 +15,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.Semaphore;
 
 /**
  * Thin HTTP client for the InsightFace sidecar (see the {@code insightface-service/} folder).
@@ -49,6 +50,20 @@ public class InsightFaceClient {
     @Value("${insightface.timeout-ms:4000}")
     private long timeoutMs;
 
+    /** Pause between consecutive BULK calls, to leave the CPU gaps for live camera events. */
+    @Value("${insightface.bulk.pause-ms:50}")
+    private long bulkPauseMs;
+
+    /**
+     * Priority of a sidecar call. LIVE (camera events, verification) always goes straight through.
+     * BULK (backfill, remove-similar, find-others, diagnostics, learning) is serialized to one call
+     * at a time with a short pause between calls, so a big job never starves live recognition.
+     */
+    public enum Priority {LIVE, BULK}
+
+    /** At most one BULK call in flight; LIVE calls never wait on this. */
+    private final Semaphore bulkGate = new Semaphore(1, true);
+
     /** Set by the health probe; starts optimistic so the first event can try even before a probe. */
     private volatile boolean available = true;
 
@@ -67,6 +82,14 @@ public class InsightFaceClient {
      * found — never throws.
      */
     public List<DetectedFace> embed(byte[] jpeg) {
+        return embed(jpeg, Priority.LIVE);
+    }
+
+    /**
+     * Detect faces, with a priority (see {@link Priority}). BULK calls are serialized and paused so
+     * a bulk job yields the CPU to live camera events. Returns an empty list on any failure.
+     */
+    public List<DetectedFace> embed(byte[] jpeg, Priority priority) {
         if (!enabled || jpeg == null || jpeg.length == 0) {
             return List.of();
         }
@@ -75,6 +98,31 @@ public class InsightFaceClient {
             // back as soon as the sidecar answers again.
             return List.of();
         }
+        if (priority != Priority.BULK) {
+            return doEmbed(jpeg);
+        }
+        // BULK: at most one at a time, with a pause afterwards so live events get CPU gaps.
+        try {
+            bulkGate.acquire();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return List.of();
+        }
+        try {
+            return doEmbed(jpeg);
+        } finally {
+            if (bulkPauseMs > 0) {
+                try {
+                    Thread.sleep(bulkPauseMs);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+            bulkGate.release();
+        }
+    }
+
+    private List<DetectedFace> doEmbed(byte[] jpeg) {
         try {
             HttpRequest request = HttpRequest.newBuilder()
                     .uri(URI.create(trimTrailingSlash(baseUrl) + "/embed"))

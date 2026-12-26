@@ -39,6 +39,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Collectors;
 
 /**
@@ -368,10 +369,63 @@ public class FaceExclusionService {
 
     // ---- Remove similar captures ----------------------------------------------------------------
 
+    // ---- Remove similar captures (background job) -----------------------------------------------
+
+    /** Live progress of the "remove similar captures" job. */
+    public record RemoveSimilarProgress(boolean running, Long personId, int total, int done, int removed,
+                                        boolean finished) {
+        static RemoveSimilarProgress idle() {
+            return new RemoveSimilarProgress(false, null, 0, 0, 0, false);
+        }
+    }
+
+    private final AtomicBoolean removeSimilarRunning = new AtomicBoolean(false);
+    private volatile Long rsPersonId;
+    private volatile int rsTotal;
+    private volatile int rsDone;
+    private volatile int rsRemoved;
+    private volatile boolean rsFinished;
+
+    public RemoveSimilarProgress removeSimilarProgress() {
+        if (!removeSimilarRunning.get() && rsPersonId == null) {
+            return RemoveSimilarProgress.idle();
+        }
+        return new RemoveSimilarProgress(removeSimilarRunning.get(), rsPersonId, rsTotal, rsDone, rsRemoved, rsFinished);
+    }
+
+    public boolean isRemoveSimilarRunning() {
+        return removeSimilarRunning.get();
+    }
+
+    /**
+     * Start "remove similar" in the background (so the exclude dialog returns at once). At most one
+     * job runs at a time; a second request while one is running is ignored. Poll {@link #removeSimilarProgress()}.
+     */
+    @org.springframework.scheduling.annotation.Async
+    public void removeSimilarCapturesAsync(Long personId, int days) {
+        if (!removeSimilarRunning.compareAndSet(false, true)) {
+            log.info("Remove-similar already running; ignoring the request for person #{}", personId);
+            return;
+        }
+        rsPersonId = personId;
+        rsTotal = 0;
+        rsDone = 0;
+        rsRemoved = 0;
+        rsFinished = false;
+        try {
+            removeSimilarCaptures(personId, days);
+        } catch (Exception e) {
+            log.warn("Remove-similar for person #{} failed: {}", personId, e.getMessage());
+        } finally {
+            rsFinished = true;
+            removeSimilarRunning.set(false);
+        }
+    }
+
     /**
      * Re-embed recent unknown captures and delete those that match this excluded person at or above
-     * the threshold. User-initiated, bounded by {@code remove-similar-max-scan}. Returns how many
-     * captures were removed.
+     * the threshold. User-initiated, bounded by {@code remove-similar-max-scan}. Each sidecar call is
+     * BULK (serialized, paused) so this never starves live recognition. Returns how many were removed.
      */
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public int removeSimilarCaptures(Long personId, int days) {
@@ -386,19 +440,27 @@ public class FaceExclusionService {
         LocalDateTime from = LocalDateTime.now().minusDays(lookback);
         List<CameraPhoto> candidates = cameraPhotoService.unknownSince(from, removeSimilarMaxScan);
         double threshold = settings.getExclusionThreshold();
+        rsTotal = candidates.size();
+        rsDone = 0;
+        rsRemoved = 0;
         int removed = 0;
         for (CameraPhoto photo : candidates) {
-            byte[] bytes = cameraPhotoService.readSnapshotBytes(photo.getId()).orElse(null);
-            if (bytes == null) {
-                continue;
-            }
-            float[] vector = embedProbe(bytes);
-            if (vector == null) {
-                continue;
-            }
-            if (FaceMatcher.maxSimilarity(vector, personSamples) >= threshold
-                    && cameraPhotoService.deleteUnknownPhoto(photo.getId())) {
-                removed++;
+            try {
+                byte[] bytes = cameraPhotoService.readSnapshotBytes(photo.getId()).orElse(null);
+                if (bytes == null) {
+                    continue;
+                }
+                float[] vector = embedProbe(bytes);
+                if (vector == null) {
+                    continue;
+                }
+                if (FaceMatcher.maxSimilarity(vector, personSamples) >= threshold
+                        && cameraPhotoService.deleteUnknownPhoto(photo.getId())) {
+                    removed++;
+                    rsRemoved = removed;
+                }
+            } finally {
+                rsDone++;
             }
         }
         if (removed > 0) {
@@ -413,7 +475,8 @@ public class FaceExclusionService {
     /** Embed one image and apply the probe quality gate; null when no usable face. */
     private float[] embedProbe(byte[] jpeg) {
         try {
-            List<DetectedFace> faces = client.embed(jpeg);
+            List<DetectedFace> faces = client.embed(jpeg,
+                    com.attendance.service.insightface.InsightFaceClient.Priority.BULK);
             DetectedFace face = FaceQuality.primaryFace(faces, settings.getProbeMinDetScore());
             if (face == null) {
                 return null;

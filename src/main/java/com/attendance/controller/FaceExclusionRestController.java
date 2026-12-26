@@ -151,12 +151,16 @@ public class FaceExclusionRestController {
             body.put("personId", result.personId());
             body.put("personCreated", result.personCreated());
             if (result.outcome().accepted()) {
-                int removed = removeSimilar && result.personId() != null
-                        ? exclusionService.removeSimilarCaptures(result.personId(), removeSimilarDays) : 0;
-                body.put("removedCount", removed);
+                // "Remove similar" runs in the background so the dialog returns at once; the UI then
+                // polls /remove-similar/status for progress and the final count.
+                boolean started = removeSimilar && result.personId() != null;
+                if (started) {
+                    exclusionService.removeSimilarCapturesAsync(result.personId(), removeSimilarDays);
+                }
+                body.put("removeSimilarStarted", started);
                 body.put("person", exclusionService.getPerson(result.personId()));
             } else {
-                body.put("removedCount", 0);
+                body.put("removeSimilarStarted", false);
             }
             return ResponseEntity.ok(ApiResponse.success(body));
         } catch (IllegalArgumentException e) {
@@ -178,15 +182,22 @@ public class FaceExclusionRestController {
         return ResponseEntity.ok(ApiResponse.success(body));
     }
 
-    /** Remove similar captures for an existing excluded person on demand. */
+    /** Start "remove similar captures" for an existing excluded person in the background. */
     @PostMapping("/persons/{id}/remove-similar")
     @RequiresPermission(module = FACE_EXCLUSION, action = MODIFY)
-    public ResponseEntity<ApiResponse<Map<String, Object>>> removeSimilar(
+    public ResponseEntity<ApiResponse<FaceExclusionService.RemoveSimilarProgress>> removeSimilar(
             @PathVariable Long id, @RequestParam(required = false, defaultValue = "0") int days) {
-        int removed = exclusionService.removeSimilarCaptures(id, days);
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("removedCount", removed);
-        return ResponseEntity.ok(ApiResponse.success(body));
+        if (!exclusionService.isRemoveSimilarRunning()) {
+            exclusionService.removeSimilarCapturesAsync(id, days);
+        }
+        return ResponseEntity.ok(ApiResponse.success(exclusionService.removeSimilarProgress()));
+    }
+
+    /** Progress and final count of the background "remove similar" job. */
+    @GetMapping("/remove-similar/status")
+    @RequiresPermission(module = FACE_EXCLUSION, action = VIEW)
+    public ResponseEntity<ApiResponse<FaceExclusionService.RemoveSimilarProgress>> removeSimilarStatus() {
+        return ResponseEntity.ok(ApiResponse.success(exclusionService.removeSimilarProgress()));
     }
 
     private static String currentUser() {
